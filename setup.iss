@@ -1,6 +1,4 @@
 #define Version "0.1.0"
-// A running preview host may still have the previous build mapped.
-#define BuildId Copy(GetSHA256OfFile(SourcePath + "build\Release\FolderPreview.dll"), 1, 12)
 #define ClassId "{AB360FE3-8271-4691-AB9B-6AA5F727F89B}"
 [Setup]
 AppId=FolderPreview.6C3E17B9
@@ -22,7 +20,7 @@ UninstallDisplayName=FolderPreview
 VersionInfoVersion={#Version}.0
 
 [Files]
-Source: "build\Release\FolderPreview.dll"; DestDir: "{app}"; DestName: "FolderPreview-{#Version}-{#BuildId}.dll"; Flags: ignoreversion
+Source: "build\Release\FolderPreview.dll"; DestDir: "{app}"; DestName: "FolderPreview-{#Version}.dll"; Flags: ignoreversion
 
 [Code]
 const
@@ -80,7 +78,7 @@ end;
 
 function DllPath(): String;
 begin
-  Result := ExpandConstant('{app}\FolderPreview-{#Version}-{#BuildId}.dll');
+  Result := ExpandConstant('{app}\FolderPreview-{#Version}.dll');
 end;
 
 procedure Cleanup();

@@ -47,6 +47,22 @@ inline void notes(HMODULE mod,const Counts& c,wchar_t (&out)[320]) {
     append(12,c.links);
     append(13,c.otherReparse);
 }
+inline int reasonId(const Exclusion& item) {
+    if(item.error) {
+        switch(item.error) {
+        case ERROR_ACCESS_DENIED: return 17;
+        case ERROR_FILE_NOT_FOUND: case ERROR_PATH_NOT_FOUND: return 18;
+        case ERROR_SHARING_VIOLATION: return 19;
+        default: return 4;
+        }
+    }
+    if(item.tag==IO_REPARSE_TAG_MOUNT_POINT) return 14;
+    if(item.tag==IO_REPARSE_TAG_SYMLINK) return 15;
+    return 16;
+}
+inline const wchar_t* displayPath(const Exclusion& item,const wchar_t* rootLabel) {
+    return wcscmp(item.path,L".")==0?rootLabel:item.path;
+}
 inline void number(uint64_t n,wchar_t (&out)[64]) {
     wchar_t raw[32]{};
     swprintf_s(raw,L"%llu",n);
@@ -82,8 +98,8 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         SelectObject(dc,old);
         DeleteObject(font);
     };
-    wchar_t s[12][64]{},value[80]{},files[64]{},dirs[64]{},status[460]{};
-    for(int i=1;i<=11;i++) LoadStringW(mod,i,s[i],64);
+    wchar_t s[24][64]{},value[80]{},files[64]{},dirs[64]{},status[460]{};
+    for(int i=1;i<=23;i++) LoadStringW(mod,i,s[i],64);
     StrFormatByteSizeW(c.bytes,value,80);
     number(c.files,files);
     number(c.dirs,dirs);
@@ -104,7 +120,10 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         rest+=c.largest[--n].bytes;
         rows=n+1;
     }
-    int stride=std::clamp(available/std::max(1,rows),34,48);
+    // Tighten bars only if doing so makes room for actual paths.
+    int spare=std::max(0,available-rows*34);
+    int reserved=std::min(spare,int(c.shown)*26);
+    int stride=std::clamp((available-reserved)/std::max(1,rows),34,48);
     bool chart=rows && available>=stride*rows && span>=128 && (n || rest==c.direct);
     int footer=divider+(chart?51+stride*rows:0);
     if(header) {
@@ -144,14 +163,47 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         }
     }
     if(footer+31>h) return;
+    const int space=h-footer-38;
+    int visible=std::clamp(space/26,0,int(c.shown));
+    int nested=0;
+    for(int i=0;i<visible;i++) if(wcschr(c.excluded[i].path,L'\\')) ++nested;
+    bool parents=space>=visible*26+nested*20;
     wchar_t detail[320]{};
-    notes(mod,c,detail);
-    if(detail[0]) swprintf_s(status,L"%s  ·  %s",s[c.done?9:1],detail);
+    if(visible) {
+        if(c.skipped()>uint64_t(visible)) swprintf_s(status,s[20],c.skipped(),visible);
+        else {
+            swprintf_s(detail,s[23],c.skipped());
+            swprintf_s(status,L"%s  ·  %s",s[c.done?9:1],detail);
+        }
+    }
+    else if(c.shown) {
+        const auto& first=c.excluded[0];
+        auto leaf=PathFindFileNameW(displayPath(first,s[21]));
+        swprintf_s(status,L"%s  ·  %s",s[reasonId(first)],leaf);
+    }
     else swprintf_s(status,L"%s  ·  %s%.2f %s",s[c.done?9:1],c.elapsedMs<10?L"< ":L"",
         std::max(0.01,c.elapsedMs/1000.),s[11]);
     auto accent=c.errors?p.gold:(c.done?p.ok:p.bar);
     text(l,footer+6,l+19,14,accent,c.errors?L"\uE7BA":(c.done?L"\uE73E":L"\uE823"),400,DT_LEFT,true);
     text(l+22,footer+6,r,13,p.muted,status);
+    int top=footer+34;
+    for(int i=0;i<visible;i++) {
+        const auto& item=c.excluded[i];
+        auto relative=displayPath(item,s[21]);
+        const wchar_t* leaf=PathFindFileNameW(relative);
+        int split=r-std::min(span/2,106);
+        text(split,top,r,13,item.error?p.gold:p.muted,s[reasonId(item)],400,DT_RIGHT);
+        if(parents && leaf>relative) {
+            text(l,top,split-6,14,p.ink,leaf);
+            wchar_t parent[512]{};
+            wcsncpy_s(parent,relative,leaf-relative-1);
+            top+=20;
+            text(l,top,r,12,p.muted,parent,400,DT_PATH_ELLIPSIS);
+        } else {
+            text(l,top,split-6,13,p.ink,relative,400,DT_PATH_ELLIPSIS);
+        }
+        top+=26;
+    }
 }
 inline void paint(const DRAWITEMSTRUCT& item,HMODULE mod,const std::wstring& path,
                   const Counts& c,const Palette& p,HFONT base,HICON icon) noexcept {

@@ -47,7 +47,7 @@ static void CALLBACK run(PTP_CALLBACK_INSTANCE instance,void* context) noexcept 
             scan(job.path,stop,[&](Counts c){ job.update(c); });
     } catch (...) {
         std::lock_guard guard(job.lock);
-        ++job.counts.errors;
+        job.counts.record(L".",0,ERROR_GEN_FAILURE);
         job.counts.done=true;
     }
     holder.reset();
@@ -102,7 +102,7 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
         swprintf_s(text,L"%s\r\n%s\r\n\r\n%s  %llu\r\n%s  %llu\r\n%s",
                    c.done?s[4]:s[0],value,s[1],c.files,s[2],c.dirs,warning);
         shown=c;
-        wchar_t accessible[2048]{};
+        wchar_t accessible[6144]{};
         _snwprintf_s(accessible,_TRUNCATE,L"%s\n%s",PathFindFileNameW(path.c_str()),text);
         for(const auto& part:c.largest) {
             if(!part.bytes) break;
@@ -111,6 +111,17 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
             wcsncat_s(accessible,part.name,_TRUNCATE);
             wcsncat_s(accessible,L"  ",_TRUNCATE);
             wcsncat_s(accessible,value,_TRUNCATE);
+        }
+        wchar_t rootLabel[64]{};
+        LoadStringW(module,21,rootLabel,64);
+        for(size_t i=0;i<c.shown;++i) {
+            const auto& item=c.excluded[i];
+            wchar_t reason[64]{};
+            LoadStringW(module,ui::reasonId(item),reason,64);
+            wcsncat_s(accessible,L"\n",_TRUNCATE);
+            wcsncat_s(accessible,ui::displayPath(item,rootLabel),_TRUNCATE);
+            wcsncat_s(accessible,L"  ",_TRUNCATE);
+            wcsncat_s(accessible,reason,_TRUNCATE);
         }
         SetWindowTextW(label,accessible);
         InvalidateRect(label,nullptr,FALSE);
