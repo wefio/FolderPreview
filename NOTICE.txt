@@ -1,0 +1,8 @@
+Experimental Windows Explorer preview handler
+
+After installation, open File Explorer, press Alt+P to show the preview
+pane if needed, and select a folder. Folder previews and selection changes
+have been verified in Explorer on Windows 11 build 26300.
+
+The installer registers the handler for the current user only.
+To remove it, uninstall FolderPreview from Installed apps.
