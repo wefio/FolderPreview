@@ -44,7 +44,7 @@ ctest --test-dir build -C Release --output-on-failure
 
 - `scan.h` 使用 Win32 枚举和迭代遍历，约每 100 ms 发布一次进度。
 - `preview.cpp` 提供 IPreviewHandler、IInitializeWithItem、IInitializeWithFile 和预览外观接口。线程池回调持有 DLL 引用，任务各自保存结果，不跨线程访问窗口。Unload 或窗口销毁时请求停止。
-- `strings.rc` 内置简体中文和英文。数字单位由 Windows 格式化。
+- 预览窗格跟随 Windows 界面语言，支持简体中文、繁体中文、英语、日语和韩语，其他语言回退至英语。数量和耗时遵循用户区域设置，KB 及以上的容量由 Windows 格式化。
 - `tests.cpp` 直接加载 DLL，验证中文路径、缺失目录、已取消任务、30 次快速加载卸载、显示结果和最终可卸载状态。
 - `viewer.cpp` 提供独立测试窗口。单独运行成功不能证明 Explorer 能激活组件。
 

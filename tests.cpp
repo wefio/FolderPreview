@@ -47,17 +47,17 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(!called);
     wchar_t duration[64]{};
     c.elapsedMs=12340;
-    ui::scanTime(c,L"秒",duration);
+    ui::scanTime(c,L"秒",duration,L"en-US");
     CHECK(c.skipped() && !wcscmp(duration,L"12.34 秒"));
     c.done=false;
-    ui::scanTime(c,L"s",duration);
+    ui::scanTime(c,L"s",duration,L"en-US");
     CHECK(!wcscmp(duration,L"12.34 s"));
     c.cached=true;
-    ui::scanTime(c,L"s",duration);
+    ui::scanTime(c,L"s",duration,L"en-US");
     CHECK(!duration[0]);
     c={};
     c.done=true;
-    ui::scanTime(c,L"s",duration);
+    ui::scanTime(c,L"s",duration,L"en-US");
     CHECK(!wcscmp(duration,L"< 0.01 s"));
     RecentScans recent;
     Counts snapshot;
@@ -91,6 +91,21 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(!recent.read(L"11",c,111+60000));
     auto mod=LoadLibraryW(argv[1]);
     CHECK(mod);
+    for(auto [lang,label]:std::initializer_list<std::pair<int,LPCWSTR>>{
+        {0x0804,L"总大小"},{0x1004,L"总大小"},{0x0404,L"總大小"},{0x0c04,L"總大小"},
+        {0x1404,L"總大小"},{0x7c04,L"總大小"},{0x0411,L"合計サイズ"},{0x0412,L"전체 크기"},
+        {0x0409,L"Total size"},{0x0809,L"Total size"},{0x0407,L"Total size"},{0x040c,L"Total size"}}) {
+        ui::Labels strings(mod,LANGID(lang));
+        CHECK(!wcscmp(strings[5],label));
+        for(int i=1;i<=31;++i) CHECK(strings[i][0]);
+    }
+    wchar_t local[64]{};
+    ui::number(12345678,local,L"de-DE");
+    CHECK(!wcscmp(local,L"12.345.678"));
+    ui::number(12345678,local,L"hi-IN");
+    CHECK(!wcscmp(local,L"1,23,45,678"));
+    ui::formattedNumber(L"12345.67",2,local,L"de-DE");
+    CHECK(!wcscmp(local,L"12.345,67"));
     auto get=reinterpret_cast<decltype(&DllGetClassObject)>(GetProcAddress(mod,"DllGetClassObject"));
     auto ready=reinterpret_cast<decltype(&DllCanUnloadNow)>(GetProcAddress(mod,"DllCanUnloadNow"));
     CHECK(get && ready);
@@ -104,6 +119,28 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(SUCCEEDED(view.As(&init)));
     auto parent=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,400,400,nullptr,nullptr,nullptr,nullptr);
     RECT r{0,0,320,300};
+    auto originalLanguage=GetThreadUILanguage();
+    for(auto lang:{0x0804,0x0404,0x0809,0x0411,0x0412,0x0407}) {
+        CHECK(SetThreadUILanguage(LANGID(lang)));
+        CHECK(SUCCEEDED(init->Initialize(dir.c_str(),STGM_READ)));
+        CHECK(SUCCEEDED(view->SetWindow(parent,&r)));
+        CHECK(SUCCEEDED(view->DoPreview()));
+        auto panel=GetWindow(parent,GW_CHILD);
+        auto label=GetWindow(panel,GW_CHILD);
+        wchar_t buf[2048]{};
+        ui::Labels expected(mod,LANGID(lang));
+        GetWindowTextW(label,buf,2048);
+        CHECK(wcsstr(buf,expected[1]));
+        SendMessageW(panel,WM_TIMER,1,0);
+        for(int j=0;j<200 && !wcsstr(buf,L"子目录");++j) {
+            Sleep(5);
+            SendMessageW(panel,WM_TIMER,1,0);
+            GetWindowTextW(label,buf,2048);
+        }
+        CHECK(wcsstr(buf,expected[5]) && wcsstr(buf,expected[25]) && wcsstr(buf,expected[24]));
+        CHECK(SUCCEEDED(view->Unload()));
+    }
+    CHECK(SetThreadUILanguage(originalLanguage));
     for(int i=0;i<31;i++) {
         CHECK(SUCCEEDED(init->Initialize(dir.c_str(),STGM_READ)));
         CHECK(SUCCEEDED(view->SetWindow(parent,&r)));
@@ -131,7 +168,7 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(SUCCEEDED(view->DoPreview()));
     auto textWindow=GetWindow(GetWindow(parent,GW_CHILD),GW_CHILD);
     wchar_t cachedLabel[64]{},content[2048]{};
-    CHECK(LoadStringW(mod,28,cachedLabel,64));
+    wcscpy_s(cachedLabel,ui::Labels(mod)[28]);
     GetWindowTextW(textWindow,content,2048);
     CHECK(!wcsstr(content,cachedLabel) && !wcsstr(content,L".txt"));
     for(int j=0;j<200 && !wcsstr(content,L".txt");++j) {
@@ -303,7 +340,7 @@ int wmain(int argc,wchar_t** argv) {
         // Measure the first available result separately from completion of the rescan.
         using Clock=std::chrono::steady_clock;
         wchar_t complete[64]{};
-        CHECK(LoadStringW(mod,5,complete,64));
+        wcscpy_s(complete,ui::Labels(mod)[5]);
         for(int pass=0;pass<2;pass++) {
             auto begin=Clock::now();
             CHECK(SUCCEEDED(init->Initialize(slow.c_str(),STGM_READ)));
@@ -437,6 +474,11 @@ int wmain(int argc,wchar_t** argv) {
     auto dc=CreateCompatibleDC(nullptr);
     CHECK(dc);
     for(int dpi:{96,120,144,168,192,216,240,288}) {
+        if(dpi==120) CHECK(SetThreadUILanguage(0x0412));
+        if(dpi==144) CHECK(SetThreadUILanguage(0x0411));
+        if(dpi==168) CHECK(SetThreadUILanguage(0x0404));
+        if(dpi==192) CHECK(SetThreadUILanguage(0x0809));
+        if(dpi==216) CHECK(SetThreadUILanguage(originalLanguage));
         auto px=[&](int n){return MulDiv(n,dpi,96);};
         for(int width:{240,348}) {
             int height=width==240?500:800;

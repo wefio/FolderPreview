@@ -121,73 +121,64 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
             KillTimer(panel,1);
             try { recent.remember(path,c); } catch(...) { /* Optional on memory pressure. */ }
         }
-        wchar_t s[5][64]{},value[80]{},text[600]{},warning[320]{};
-        for(int i=0;i<5;++i) LoadStringW(module,i+1,s[i],64);
-        if(c.cached) LoadStringW(module,28,s[0],64);
-        StrFormatByteSizeW(c.bytes,value,80);
-        ui::notes(module,c,warning);
-        swprintf_s(text,L"%s\r\n%s\r\n\r\n%s  %llu\r\n%s  %llu\r\n%s",
-                   c.done?s[4]:s[0],value,s[1],c.files,s[2],c.dirs,warning);
+        ui::Labels s(module);
+        wchar_t value[80]{},text[640]{},warning[320]{},filesText[64]{},dirsText[64]{};
+        ui::number(c.files,filesText);
+        ui::number(c.dirs,dirsText);
+        ui::byteSize(c.bytes,s,value);
+        ui::notes(s,c,warning);
+        swprintf_s(text,L"%s\r\n%s\r\n\r\n%s  %s\r\n%s  %s\r\n%s",
+                   s[c.cached?28:(c.done?5:1)],value,s[2],filesText,s[3],dirsText,warning);
         wchar_t accessible[16384+320*Counts::typeLimit]{};
         _snwprintf_s(accessible,_TRUNCATE,L"%s\n%s",PathFindFileNameW(path.c_str()),text);
-        wchar_t elapsed[64]{},unit[64]{};
-        LoadStringW(module,11,unit,64);
-        ui::scanTime(c,unit,elapsed);
+        wchar_t elapsed[64]{};
+        ui::scanTime(c,s[11],elapsed);
         if(elapsed[0]) {
             wcsncat_s(accessible,L"\n",_TRUNCATE);
             wcsncat_s(accessible,elapsed,_TRUNCATE);
         }
         for(const auto& part:c.largest) {
             if(!part.bytes) break;
-            StrFormatByteSizeW(part.bytes,value,80);
+            ui::byteSize(part.bytes,s,value);
             wcsncat_s(accessible,L"\n",_TRUNCATE);
             wcsncat_s(accessible,part.name,_TRUNCATE);
             wcsncat_s(accessible,L"  ",_TRUNCATE);
             wcsncat_s(accessible,value,_TRUNCATE);
         }
-        wchar_t countLabel[64]{},countText[96]{};
-        LoadStringW(module,27,countLabel,64);
+        wchar_t countLabel[64]{},countText[128]{};
         if(c.emptyDirs) {
-            wchar_t empty[64]{};
-            LoadStringW(module,26,empty,64);
-            swprintf_s(countText,L"\n%s · %s %llu",s[2],empty,c.emptyDirs);
+            ui::number(c.emptyDirs,countLabel);
+            swprintf_s(countText,L"\n%s · %s %s",s[3],s[26],countLabel);
             wcsncat_s(accessible,countText,_TRUNCATE);
         }
         if(c.types[0].files) {
-            wchar_t heading[64]{},none[64]{},other[64]{};
-            LoadStringW(module,24,heading,64);
-            LoadStringW(module,25,none,64);
-            LoadStringW(module,8,other,64);
             wcsncat_s(accessible,L"\n",_TRUNCATE);
-            wcsncat_s(accessible,heading,_TRUNCATE);
+            wcsncat_s(accessible,s[24],_TRUNCATE);
             auto remaining=c.bytes,remainingFiles=c.files;
             auto append=[&](const wchar_t* name,uint64_t bytes,uint64_t files) {
-                StrFormatByteSizeW(bytes,value,80);
+                ui::byteSize(bytes,s,value);
                 wcsncat_s(accessible,L"\n",_TRUNCATE);
                 wcsncat_s(accessible,name,_TRUNCATE);
-                swprintf_s(countText,L"  %llu %s",files,countLabel);
+                ui::number(files,countLabel);
+                swprintf_s(countText,L"  %s %s",countLabel,s[files==1?29:27]);
                 wcsncat_s(accessible,countText,_TRUNCATE);
                 wcsncat_s(accessible,L"  ",_TRUNCATE);
                 wcsncat_s(accessible,value,_TRUNCATE);
             };
             for(auto& part:c.types) {
                 if(!part.files) break;
-                append(part.name[0]?part.name:none,part.bytes,part.files);
+                append(part.name[0]?part.name:s[25],part.bytes,part.files);
                 remainingFiles-=part.files;
                 remaining-=part.bytes;
             }
-            if(remainingFiles) append(other,remaining,remainingFiles);
+            if(remainingFiles) append(s[8],remaining,remainingFiles);
         }
-        wchar_t rootLabel[64]{};
-        LoadStringW(module,21,rootLabel,64);
         for(size_t i=0;i<c.shown;++i) {
             const auto& item=c.excluded[i];
-            wchar_t reason[64]{};
-            LoadStringW(module,ui::reasonId(item),reason,64);
             wcsncat_s(accessible,L"\n",_TRUNCATE);
-            wcsncat_s(accessible,ui::displayPath(item,rootLabel),_TRUNCATE);
+            wcsncat_s(accessible,ui::displayPath(item,s[21]),_TRUNCATE);
             wcsncat_s(accessible,L"  ",_TRUNCATE);
-            wcsncat_s(accessible,reason,_TRUNCATE);
+            wcsncat_s(accessible,s[ui::reasonId(item)],_TRUNCATE);
         }
         SetWindowTextW(label,accessible);
         InvalidateRect(label,nullptr,FALSE);

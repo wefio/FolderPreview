@@ -1,5 +1,6 @@
 #pragma once
 #include "scan.h"
+#include "locale_ui.h"
 #include <shlwapi.h>
 #include <shellapi.h>
 #include <dwmapi.h>
@@ -71,20 +72,24 @@ inline auto typeColors(const Palette& p) {
     }
     return result;
 }
-inline void scanTime(const Counts& c,const wchar_t* unit,wchar_t (&out)[64]) {
+inline void scanTime(const Counts& c,const wchar_t* unit,wchar_t (&out)[64],
+                     LPCWSTR locale=LOCALE_NAME_USER_DEFAULT) {
     out[0]=0;
     if(c.cached || (!c.done && !c.elapsedMs)) return;
-    if(c.elapsedMs<10) swprintf_s(out,L"< 0.01 %s",unit);
-    else swprintf_s(out,L"%.2f %s",c.elapsedMs/1000.,unit);
+    auto ticks=std::max<uint64_t>(1,(c.elapsedMs+5)/10);
+    wchar_t raw[32]{},seconds[64]{};
+    swprintf_s(raw,L"%llu.%02llu",ticks/100,ticks%100);
+    formattedNumber(raw,2,seconds,locale);
+    swprintf_s(out,L"%s%s %s",c.elapsedMs<10?L"< ":L"",seconds,unit);
 }
-inline void notes(HMODULE mod,const Counts& c,wchar_t (&out)[320]) {
+inline void notes(const Labels& labels,const Counts& c,wchar_t (&out)[320]) {
     out[0]=0;
     auto append=[&](int id,uint64_t count) {
         if(!count) return;
-        wchar_t label[64]{},part[96]{};
-        LoadStringW(mod,id,label,64);
-        swprintf_s(part,L"%s%s %llu",out[0]?L"  ·  ":L"",label,count);
-        wcscat_s(out,part);
+        wchar_t formatted[64]{},part[128]{};
+        number(count,formatted);
+        swprintf_s(part,L"%s%s %s",out[0]?L"  ·  ":L"",labels[id],formatted);
+        wcsncat_s(out,part,_TRUNCATE);
     };
     append(4,c.errors);
     append(12,c.links);
@@ -105,12 +110,6 @@ inline int reasonId(const Exclusion& item) {
 }
 inline const wchar_t* displayPath(const Exclusion& item,const wchar_t* rootLabel) {
     return wcscmp(item.path,L".")==0?rootLabel:item.path;
-}
-inline void number(uint64_t n,wchar_t (&out)[64]) {
-    wchar_t raw[32]{};
-    swprintf_s(raw,L"%llu",n);
-    NUMBERFMTW fmt{0,1,3,const_cast<LPWSTR>(L"."),const_cast<LPWSTR>(L","),1};
-    if(!GetNumberFormatEx(LOCALE_NAME_USER_DEFAULT,0,raw,&fmt,out,64)) wcscpy_s(out,raw);
 }
 struct Chart {
     int named{}, rows{}, stride{};
@@ -211,9 +210,9 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         DrawTextW(dc,str,-1,&r,align|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
         SelectObject(dc,old);
     };
-    wchar_t s[29][64]{},value[80]{},files[64]{},dirs[64]{},status[640]{};
-    for(int i=1;i<=28;i++) LoadStringW(mod,i,s[i],64);
-    StrFormatByteSizeW(c.bytes,value,80);
+    Labels s(mod);
+    wchar_t value[80]{},files[64]{},dirs[64]{},status[640]{};
+    byteSize(c.bytes,s,value);
     number(c.files,files);
     number(c.dirs,dirs);
     int l=std::max(w<270?12:20,(w-560)/2),r=w-l,span=r-l;
@@ -283,7 +282,7 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         for(int i=0;i<rows;i++) {
             auto bytes=i<n?c.largest[i].bytes:rest;
             auto title=i<n?c.largest[i].name:s[c.direct==rest?10:8];
-            StrFormatByteSizeW(bytes,value,80);
+            byteSize(bytes,s,value);
             int top=divider+10+i*stride;
             int end=span>=190?r-43:r;
             text(l,top,end-82,13,p.ink,title);
@@ -313,14 +312,14 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
             box(l,top+8,l+14,top+12,colorFor(i));
             wchar_t count[64]{},quantity[96]{};
             number(other?otherFiles:c.types[i].files,count);
-            swprintf_s(quantity,L"%s %s",count,s[27]);
+            swprintf_s(quantity,L"%s %s",count,s[(other?otherFiles:c.types[i].files)==1?29:27]);
             bool percent=c.bytes && span>=266;
             int right=percent?r-43:r;
             int end=right-80;
             int split=std::max(l+56,end-std::max(58,span/4));
             text(l+21,top,split-3,13,p.ink,title);
             text(split,top,end,12,p.muted,span<245?count:quantity,400,DT_RIGHT);
-            StrFormatByteSizeW(bytes,value,80);
+            byteSize(bytes,s,value);
             text(end+3,top,right,13,p.ink,value,400,DT_RIGHT);
             if(percent) percentage(top,bytes);
         }
@@ -332,11 +331,12 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
     int nested=0;
     for(int i=0;i<visible;i++) if(wcschr(c.excluded[i].path,L'\\')) ++nested;
     bool parents=space>=visible*26+nested*20;
-    wchar_t detail[320]{};
+    wchar_t detail[320]{},skipped[64]{};
+    number(c.skipped(),skipped);
     if(visible) {
-        if(c.skipped()>uint64_t(visible)) swprintf_s(status,s[20],c.skipped(),visible);
+        if(c.skipped()>uint64_t(visible)) swprintf_s(status,s[20],skipped,visible);
         else {
-            swprintf_s(detail,s[23],c.skipped());
+            swprintf_s(detail,s[23],skipped);
             swprintf_s(status,L"%s  ·  %s",s[c.done?9:1],detail);
         }
     }
@@ -348,7 +348,7 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
     else wcscpy_s(status,s[c.done?9:1]);
     if(c.cached) {
         if(c.skipped()) {
-            swprintf_s(detail,s[23],c.skipped());
+            swprintf_s(detail,s[23],skipped);
             swprintf_s(status,L"%s  ·  %s",s[28],detail);
         } else wcscpy_s(status,s[28]);
     }
