@@ -27,7 +27,11 @@ struct Counts {
             break;
         }
     }
-    uint64_t bytes{}, files{}, dirs{}, skipped{};
+    uint64_t bytes{}, files{}, dirs{}, errors{}, links{}, otherReparse{};
+    void skipReparse(DWORD tag) {
+        if(tag==IO_REPARSE_TAG_MOUNT_POINT || tag==IO_REPARSE_TAG_SYMLINK) ++links;
+        else ++otherReparse;
+    }
     bool done{};
 };
 inline std::wstring extended(std::wstring path) {
@@ -70,9 +74,15 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
             wcsncpy_s(active.name,dir.c_str()+dir.find_last_of(L'\\')+1,_TRUNCATE);
         }
         DWORD attr = GetFileAttributesW(dir.c_str());
-        if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY) ||
-            (attr & FILE_ATTRIBUTE_REPARSE_POINT)) {
-            ++total.skipped;
+        if (attr == INVALID_FILE_ATTRIBUTES || !(attr & FILE_ATTRIBUTE_DIRECTORY)) {
+            ++total.errors;
+            continue;
+        }
+        if(attr & FILE_ATTRIBUTE_REPARSE_POINT) {
+            WIN32_FIND_DATAW entry{};
+            HANDLE f=FindFirstFileW(dir.c_str(),&entry);
+            if(f!=INVALID_HANDLE_VALUE) FindClose(f);
+            total.skipReparse(entry.dwReserved0);
             continue;
         }
         if (dir.back() != L'\\') dir += L'\\';
@@ -82,7 +92,7 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
                              FindExSearchNameMatch, nullptr, FIND_FIRST_EX_LARGE_FETCH), FindClose);
         if (handle.get() == INVALID_HANDLE_VALUE) {
             handle.release();
-            if (GetLastError() != ERROR_FILE_NOT_FOUND) ++total.skipped;
+            if (GetLastError() != ERROR_FILE_NOT_FOUND) ++total.errors;
             continue;
         }
         do {
@@ -90,7 +100,7 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
             std::wstring_view name(data.cFileName);
             if (name == L"." || name == L"..") continue;
             if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
-                ++total.skipped;
+                total.skipReparse(data.dwReserved0);
             } else if (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) {
                 ++total.dirs;
                 todo.push_back(dir + data.cFileName);
@@ -106,7 +116,7 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
                 next = now + 100;
             }
         } while (FindNextFileW(handle.get(), &data));
-        if (GetLastError() != ERROR_NO_MORE_FILES) ++total.skipped;
+        if (GetLastError() != ERROR_NO_MORE_FILES) ++total.errors;
     }
     if (!stop.stop_requested()) {
         report(true);

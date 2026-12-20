@@ -47,7 +47,7 @@ static void CALLBACK run(PTP_CALLBACK_INSTANCE instance,void* context) noexcept 
             scan(job.path,stop,[&](Counts c){ job.update(c); });
     } catch (...) {
         std::lock_guard guard(job.lock);
-        ++job.counts.skipped;
+        ++job.counts.errors;
         job.counts.done=true;
     }
     holder.reset();
@@ -79,6 +79,7 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
     HWND parent{}, panel{}, label{};
     RECT rect{};
     HFONT font{};
+    HICON icon{};
     COLORREF bg=GetSysColor(COLOR_WINDOW),fg=GetSysColor(COLOR_WINDOWTEXT);
     HBRUSH brush{};
     ComPtr<IUnknown> site;
@@ -94,11 +95,11 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
             c=job->counts;
         }
         if(c.done) KillTimer(panel,1);
-        wchar_t s[5][64]{},value[80]{},text[600]{},warning[100]{};
+        wchar_t s[5][64]{},value[80]{},text[600]{},warning[320]{};
         for(int i=0;i<5;++i) LoadStringW(module,i+1,s[i],64);
         StrFormatByteSizeW(c.bytes,value,80);
-        if(c.skipped) swprintf_s(warning,L"\r\n⚠  %s  %llu",s[3],c.skipped);
-        swprintf_s(text,L"%s\r\n%s\r\n\r\n%s  %llu\r\n%s  %llu%s",
+        ui::notes(module,c,warning);
+        swprintf_s(text,L"%s\r\n%s\r\n\r\n%s  %llu\r\n%s  %llu\r\n%s",
                    c.done?s[4]:s[0],value,s[1],c.files,s[2],c.dirs,warning);
         shown=c;
         wchar_t accessible[2048]{};
@@ -132,7 +133,7 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
             return 0;
         case WM_DRAWITEM:
             ui::paint(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),module,self->path,
-                      self->shown,self->colors,self->font);
+                      self->shown,self->colors,self->font,self->icon);
             return TRUE;
         case WM_SIZE:
             if(self->label) MoveWindow(self->label,0,0,LOWORD(lp),HIWORD(lp),TRUE);
@@ -156,7 +157,7 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
     }
 public:
     Preview(){ ++live; }
-    ~Preview(){ Unload(); DeleteObject(brush); DeleteObject(font); --live; }
+    ~Preview(){ Unload(); if(icon) DestroyIcon(icon); DeleteObject(brush); DeleteObject(font); --live; }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {
         static const QITAB table[]={
             QITABENT(Preview,IPreviewHandler),QITABENT(Preview,IInitializeWithItem),
@@ -227,6 +228,11 @@ public:
         if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)
             return HRESULT_FROM_WIN32(GetLastError());
         colors=ui::palette();
+        if(!icon) {
+            SHSTOCKICONINFO stock{sizeof(stock)};
+            if(SUCCEEDED(SHGetStockIconInfo(SIID_FOLDER,SHGSI_ICON|SHGSI_LARGEICON,&stock)))
+                icon=stock.hIcon;
+        }
         shown={};
         if(!brush) SetBackgroundColor(bg);
         panel=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD|WS_CLIPCHILDREN,

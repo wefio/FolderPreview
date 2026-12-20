@@ -19,11 +19,16 @@ int wmain(int argc,wchar_t** argv) {
     std::ofstream(dir/L"子目录"/L"b")<<std::string(2048,'b');
     Counts c;
     scan(dir.wstring(),{},[&](Counts v){c=v;});
-    CHECK(c.done && c.bytes==3072 && c.files==2 && c.dirs==1 && !c.skipped);
+    CHECK(c.done && c.bytes==3072 && c.files==2 && c.dirs==1 && !c.errors);
     CHECK(c.largest[0].bytes==2048 && c.direct==1024);
     CHECK(std::wstring(c.largest[0].name)==L"子目录");
     scan((dir/L"missing").wstring(),{},[&](Counts v){c=v;});
-    CHECK(c.done && c.skipped==1);
+    CHECK(c.done && c.errors==1);
+    CHECK(!c.links && !c.otherReparse);
+    c.skipReparse(IO_REPARSE_TAG_MOUNT_POINT);
+    c.skipReparse(IO_REPARSE_TAG_SYMLINK);
+    c.skipReparse(IO_REPARSE_TAG_CLOUD);
+    CHECK(c.links==2 && c.otherReparse==1 && c.errors==1);
     std::stop_source cancel;
     cancel.request_stop();
     bool called=false;
