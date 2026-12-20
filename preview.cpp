@@ -130,6 +130,13 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
                    c.done?s[4]:s[0],value,s[1],c.files,s[2],c.dirs,warning);
         wchar_t accessible[16384]{};
         _snwprintf_s(accessible,_TRUNCATE,L"%s\n%s",PathFindFileNameW(path.c_str()),text);
+        wchar_t elapsed[64]{},unit[64]{};
+        LoadStringW(module,11,unit,64);
+        ui::scanTime(c,unit,elapsed);
+        if(elapsed[0]) {
+            wcsncat_s(accessible,L"\n",_TRUNCATE);
+            wcsncat_s(accessible,elapsed,_TRUNCATE);
+        }
         for(const auto& part:c.largest) {
             if(!part.bytes) break;
             StrFormatByteSizeW(part.bytes,value,80);

@@ -34,6 +34,12 @@ inline Palette palette() {
     return {RGB(255,255,255),RGB(226,226,226),RGB(26,26,26),
         RGB(94,94,94),RGB(157,93,0),accent,RGB(227,227,227),RGB(15,120,61)};
 }
+inline void scanTime(const Counts& c,const wchar_t* unit,wchar_t (&out)[64]) {
+    out[0]=0;
+    if(c.cached || (!c.done && !c.elapsedMs)) return;
+    if(c.elapsedMs<10) swprintf_s(out,L"< 0.01 %s",unit);
+    else swprintf_s(out,L"%.2f %s",c.elapsedMs/1000.,unit);
+}
 inline void notes(HMODULE mod,const Counts& c,wchar_t (&out)[320]) {
     out[0]=0;
     auto append=[&](int id,uint64_t count) {
@@ -292,12 +298,15 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         auto leaf=PathFindFileNameW(displayPath(first,s[21]));
         swprintf_s(status,L"%s  ·  %s",s[reasonId(first)],leaf);
     }
-    else swprintf_s(status,L"%s  ·  %s%.2f %s",s[c.done?9:1],c.elapsedMs<10?L"< ":L"",
-        std::max(0.01,c.elapsedMs/1000.),s[11]);
+    else wcscpy_s(status,s[c.done?9:1]);
     if(c.cached) wcscpy_s(status,s[28]);
     auto accent=c.errors?p.gold:(c.done?p.ok:p.bar);
     text(l,footer+6,l+19,14,accent,c.errors?L"\uE7BA":(c.done?L"\uE73E":L"\uE823"),400,DT_LEFT,true);
-    text(l+22,footer+6,r,13,p.muted,status);
+    wchar_t elapsed[64]{};
+    scanTime(c,s[11],elapsed);
+    int timeWidth=elapsed[0]?std::max(58,9*int(wcslen(elapsed))):0;
+    text(l+22,footer+6,r-timeWidth,13,p.muted,status);
+    if(timeWidth) text(std::max(l+20,r-timeWidth),footer+6,r,13,p.muted,elapsed,400,DT_RIGHT);
     int top=footer+34;
     for(int i=0;i<visible;i++) {
         const auto& item=c.excluded[i];

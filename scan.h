@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <stop_token>
+#include <chrono>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -163,6 +164,7 @@ struct Extensions {
 
 template<class Publish>
 void scan(std::wstring root, std::stop_token stop, Publish publish) {
+    const auto started=std::chrono::steady_clock::now();
     Counts total;
     Extensions extensions;
     // Keep full extension totals only for retained subtrees and the current one.
@@ -177,8 +179,7 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
         if(path.back()==L'\\') path.remove_suffix(1);
         return path.substr(prefix);
     };
-    const auto started=GetTickCount64();
-    auto next=started+100;
+    auto next=GetTickCount64()+100;
     // DFS completes an entire first-level subtree before its next sibling.
     size_t siblings=0;
     bool atRoot=true;
@@ -202,7 +203,8 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
                 if(it!=counts.end()) snapshot.byType[i][j]=it->second;
             }
         }
-        snapshot.elapsedMs=GetTickCount64()-started;
+        snapshot.elapsedMs=std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now()-started).count();
         snapshot.done=done;
         publish(snapshot);
     };
