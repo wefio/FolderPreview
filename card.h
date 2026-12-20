@@ -196,7 +196,7 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
             cumulative+=amount;
             int end=l+int(double(cumulative)/bytes*length+0.5);
             if(end<=left) continue;
-            box(left,y,end,y+height,std::min(2,(end-left)/2),colorFor(j));
+            box(left,y,end,y+height,0,colorFor(j));
             left=end+(height>=8?2:0);
         }
     };
@@ -214,12 +214,12 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
             text(end-79,top,end,13,p.ink,value,400,DT_RIGHT);
             if(span>=190) percentage(top,bytes);
             int bar=top+22;
-            box(l,bar,r,bar+5,2,p.track);
+            box(l,bar,r,bar+5,0,p.track);
             int filled=std::max(2,int(double(bytes)/c.bytes*span+0.5));
             if(types.rows) {
                 segments(bar,5,i<n?c.byType[i]:remaining,bytes,filled);
                 if(i<n) for(int j=0;j<types.named;++j) remaining[j]-=c.byType[i][j];
-            } else box(l,bar,l+filled,bar+5,2,p.bar);
+            } else box(l,bar,l+filled,bar+5,0,p.bar);
         }
     }
     if(types.rows) {
