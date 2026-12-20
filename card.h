@@ -99,17 +99,35 @@ inline Chart chartLayout(const Counts& c,int available) {
 inline Chart typeLayout(const Counts& c,int room) {
     constexpr int stride=24;
     int capacity=std::min(5,(room-36)/stride);
-    if(capacity<1 || !c.types[0].bytes) return {};
+    if(capacity<1 || !c.types[0].files) return {};
     int n=0;
-    auto rest=c.bytes;
+    auto rest=c.bytes,files=c.files;
     for(auto& part:c.types) {
-        if(!part.bytes || n==capacity || (n+1==capacity && part.bytes<rest)) break;
+        if(!part.files || n==capacity || (n+1==capacity && part.files<files)) break;
+        files-=part.files;
         rest-=part.bytes;
         ++n;
     }
     if(!n) return {};
-    return {n,n+int(rest!=0),stride,rest};
+    return {n,n+int(files!=0),stride,rest};
 }
+// Keep fonts local to one paint so a host theme/DPI change cannot leave stale handles.
+struct PaintFonts {
+    struct Font { int height{},weight{}; bool symbol{}; HFONT handle{}; };
+    std::array<Font,12> used{};
+    ~PaintFonts() { for(auto& f:used) if(f.handle) DeleteObject(f.handle); }
+    HFONT get(int height,int weight,bool symbol,LPCWSTR face) {
+        for(auto& f:used) {
+            if(!f.handle) {
+                f={height,weight,symbol,CreateFontW(-height,0,0,0,weight,FALSE,FALSE,FALSE,
+                    DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,face)};
+                return f.handle;
+            }
+            if(f.height==height && f.weight==weight && f.symbol==symbol) return f.handle;
+        }
+        return nullptr;
+    }
+};
 inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::wstring& path,
                    const Counts& c, const Palette& p,HFONT base,HICON icon) noexcept {
     auto px=[&](int n){return MulDiv(n,dpi,96);};
@@ -125,26 +143,25 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
     if(w<40 || h<32) return;
     LOGFONTW info{};
     if(base) GetObjectW(base,sizeof(info),&info);
+    PaintFonts fonts;
     auto text=[&](int x,int y,int end,int sz,COLORREF color,LPCWSTR str,
                   int weight=400,int align=DT_LEFT,bool symbol=false) {
         if(end<=x) return;
         auto face=symbol?L"Segoe MDL2 Assets":(info.lfFaceName[0]?info.lfFaceName:L"Segoe UI");
-        auto font=CreateFontW(-px(sz),0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,face);
+        auto font=fonts.get(px(sz),weight,symbol,face);
         auto old=SelectObject(dc,font);
         SetTextColor(dc,color);
         RECT r{px(x),px(y),px(end),px(y+sz+7)};
         DrawTextW(dc,str,-1,&r,align|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
         SelectObject(dc,old);
-        DeleteObject(font);
     };
-    wchar_t s[26][64]{},value[80]{},files[64]{},dirs[64]{},status[640]{};
-    for(int i=1;i<=25;i++) LoadStringW(mod,i,s[i],64);
+    wchar_t s[28][64]{},value[80]{},files[64]{},dirs[64]{},status[640]{};
+    for(int i=1;i<=27;i++) LoadStringW(mod,i,s[i],64);
     StrFormatByteSizeW(c.bytes,value,80);
     number(c.files,files);
     number(c.dirs,dirs);
     int l=std::max(w<270?12:20,(w-560)/2),r=w-l,span=r-l;
-    const bool showTypes=span>=190 && c.types[0].bytes;
+    const bool showTypes=span>=190 && c.types[0].files;
     const int mid=l+span/2;
     int start=h<420?8:14;
     int stats=start+(h<420?52:61);
@@ -170,7 +187,12 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
     }
     if(h>=stats+48) {
         text(l,stats,mid-4,14,p.muted,s[2]);
-        text(mid+4,stats,r,14,p.muted,s[3]);
+        if(c.emptyDirs) {
+            wchar_t empty[64]{},caption[160]{};
+            number(c.emptyDirs,empty);
+            swprintf_s(caption,L"%s  ·  %s %s",s[3],s[26],empty);
+            text(mid+4,stats,r,span<290?12:14,p.muted,caption);
+        } else text(mid+4,stats,r,14,p.muted,s[3]);
         text(l,stats+20,mid-3,size,p.ink,files,600);
         text(mid+4,stats+20,r,size,p.ink,dirs,600);
     }
@@ -180,8 +202,10 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         dark?RGB(166,144,207):RGB(129,95,179),RGB(143,149,159)};
     auto colorFor=[&](int j){return p.line==p.ink?p.ink:colors[j<types.named?j:4];};
     auto percentage=[&](int top,uint64_t bytes) {
+        if(!c.bytes) return;
         double percent=100.*bytes/c.bytes;
-        if(percent<1) wcscpy_s(value,L"<1%");
+        if(!bytes) wcscpy_s(value,L"0%");
+        else if(percent<1) wcscpy_s(value,L"<1%");
         else if(percent>99 && bytes<c.bytes) wcscpy_s(value,L">99%");
         else swprintf_s(value,L"%.0f%%",percent);
         text(r-42,top,r,13,p.muted,value,400,DT_RIGHT);
@@ -225,17 +249,27 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         box(l,footer,r,footer+1,p.line);
         std::array<uint64_t,4> totals{};
         for(int j=0;j<types.named;++j) totals[j]=c.types[j].bytes;
-        segments(footer+12,8,totals,c.bytes,span);
+        if(c.bytes) segments(footer+12,8,totals,c.bytes,span);
+        auto otherFiles=c.files;
+        for(int j=0;j<types.named;++j) otherFiles-=c.types[j].files;
         for(int i=0;i<types.rows;i++) {
             bool other=i>=types.named;
             auto bytes=other?types.rest:c.types[i].bytes;
             auto title=other?s[8]:(c.types[i].name[0]?c.types[i].name:s[25]);
             int top=footer+27+i*types.stride;
             box(l,top+8,l+14,top+12,colorFor(i));
-            text(l+21,top,r-125,13,p.ink,title);
+            wchar_t count[64]{},quantity[96]{};
+            number(other?otherFiles:c.types[i].files,count);
+            swprintf_s(quantity,L"%s %s",count,s[27]);
+            bool percent=c.bytes && span>=266;
+            int right=percent?r-43:r;
+            int end=right-80;
+            int split=std::max(l+56,end-std::max(58,span/4));
+            text(l+21,top,split-3,13,p.ink,title);
+            text(split,top,end,12,p.muted,span<245?count:quantity,400,DT_RIGHT);
             StrFormatByteSizeW(bytes,value,80);
-            text(r-122,top,r-43,13,p.ink,value,400,DT_RIGHT);
-            percentage(top,bytes);
+            text(end+3,top,right,13,p.ink,value,400,DT_RIGHT);
+            if(percent) percentage(top,bytes);
         }
         footer+=typeHeight;
     }

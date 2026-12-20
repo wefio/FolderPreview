@@ -20,7 +20,9 @@ struct Exclusion {
 };
 struct Counts {
     std::array<Share,32> largest{};
-    std::array<Share,4> types{};
+    struct Type : Share { uint64_t files{}; };
+    std::array<Type,4> types{};
+    uint64_t emptyDirs{};
     uint64_t elapsedMs{}, direct{};
     std::array<std::array<uint64_t,4>,32> byType{};
     size_t include(const Share& entry) {
@@ -72,10 +74,14 @@ inline std::wstring extended(std::wstring path) {
 
 // Only the four leaders travel with progress updates. Map entries stay on the scan thread.
 struct Extensions {
-    std::unordered_map<std::wstring,uint64_t> totals;
+    struct Stats { uint64_t bytes{},files{}; };
+    using Table=std::unordered_map<std::wstring,Stats>;
+    using Entry=Table::value_type;
+    Table totals;
+    // Rehashing does not invalidate entry pointers. Avoid copying names in the hot loop.
+    std::array<const Entry*,4> leaders{};
     std::wstring key;
-    void add(Counts& c,std::wstring_view name,uint64_t bytes) {
-        if(!bytes) return;
+    const Entry* add(std::wstring_view name,uint64_t bytes) {
         auto dot=name.rfind(L'.');
         key.clear();
         if(dot!=name.npos && dot && dot+1<name.size()) {
@@ -88,20 +94,23 @@ struct Extensions {
                 if(ch>=L'A' && ch<=L'Z') ch+=L'a'-L'A';
             }
         }
-        auto sum=(totals[key]+=bytes);
-        auto& top=c.types;
-        if(sum<top.back().bytes) return;
-        auto pos=top.begin();
-        while(pos!=top.end() && (pos->bytes>sum ||
-              (pos->bytes==sum && key.compare(pos->name)>0))) ++pos;
-        if(pos==top.end()) return;
-        // A growing type can only move up. Remove its previous rank if present.
-        auto old=std::find_if(pos,top.end(),[&](const Share& s){return s.bytes && key==s.name;});
-        if(old==pos) { pos->bytes=sum; return; }
-        if(old==top.end()) old=top.end()-1;
-        if(pos!=old) std::move_backward(pos,old,old+1);
-        pos->bytes=sum;
-        wcscpy_s(pos->name,key.c_str());
+        auto entry=&*totals.try_emplace(key).first;
+        entry->second.bytes+=bytes;
+        ++entry->second.files;
+        auto pos=leaders.begin();
+        while(pos!=leaders.end() && *pos) {
+            if(*pos==entry) return entry;
+            if((*pos)->second.bytes<entry->second.bytes ||
+               ((*pos)->second.bytes==entry->second.bytes && (*pos)->first>key)) break;
+            ++pos;
+        }
+        if(pos!=leaders.end()) {
+            auto old=std::find(pos,leaders.end(),entry);
+            if(old==leaders.end()) old=leaders.end()-1;
+            if(old!=pos) std::move_backward(pos,old,old+1);
+            *pos=entry;
+        }
+        return entry;
     }
 };
 
@@ -111,7 +120,7 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
     Extensions extensions;
     // Keep full extension totals only for retained subtrees and the current one.
     // The global top four may change after any subtree finishes.
-    using Histogram=decltype(extensions.totals);
+    using Histogram=std::unordered_map<const Extensions::Entry*,uint64_t>;
     std::array<Histogram,32> retained;
     Histogram current;
     std::vector<std::wstring> todo{extended(std::move(root))};
@@ -130,12 +139,19 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
     Share active;
     auto report=[&](bool done) {
         auto snapshot=total;
+        for(size_t j=0;j<extensions.leaders.size() && extensions.leaders[j];++j) {
+            const auto& [name,stats]=*extensions.leaders[j];
+            auto& type=snapshot.types[j];
+            wcscpy_s(type.name,name.c_str());
+            type.bytes=stats.bytes;
+            type.files=stats.files;
+        }
         active.bytes=total.bytes-baseline;
         auto rank=active.name[0]?snapshot.include(active):retained.size();
         for(size_t i=0;i<retained.size() && snapshot.largest[i].bytes;++i) {
             const auto& counts=i==rank?current:retained[i-(i>rank)];
             for(size_t j=0;j<snapshot.types.size() && snapshot.types[j].bytes;++j) {
-                auto it=counts.find(snapshot.types[j].name);
+                auto it=counts.find(extensions.leaders[j]);
                 if(it!=counts.end()) snapshot.byType[i][j]=it->second;
             }
         }
@@ -183,12 +199,15 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
             DWORD error=GetLastError();
             handle.release();
             if (error != ERROR_FILE_NOT_FOUND) total.record(relative(dir),0,error);
+            else if(!rootDir) ++total.emptyDirs;
             continue;
         }
+        bool empty=true;
         do {
             if (stop.stop_requested()) return;
             std::wstring_view name(data.cFileName);
             if (name == L"." || name == L"..") continue;
+            empty=false;
             if (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) {
                 if(total.shown<total.excluded.size())
                     total.record(relative(dir+data.cFileName),data.dwReserved0,0);
@@ -202,8 +221,8 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
                 ++total.files;
                 auto bytes=(uint64_t(data.nFileSizeHigh)<<32) + data.nFileSizeLow;
                 total.bytes+=bytes;
-                extensions.add(total,name,bytes);
-                if(!rootDir && bytes) current[extensions.key]+=bytes;
+                auto entry=extensions.add(name,bytes);
+                if(!rootDir && bytes) current[entry]+=bytes;
                 if(rootDir) total.direct=total.bytes;
             }
             auto now = GetTickCount64();
@@ -214,6 +233,7 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
         } while (FindNextFileW(handle.get(), &data));
         DWORD error=GetLastError();
         if (error != ERROR_NO_MORE_FILES) total.record(relative(dir),0,error);
+        else if(empty && !rootDir) ++total.emptyDirs;
     }
     if (!stop.stop_requested()) {
         report(true);

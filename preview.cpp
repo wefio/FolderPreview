@@ -24,10 +24,12 @@ struct Job {
     std::wstring path;
     std::mutex lock;
     Counts counts;
+    bool dirty=true;
     std::stop_source cancel;
     void update(const Counts& c) {
         std::lock_guard guard(lock);
         counts=c;
+        dirty=true;
     }
 };
 using Task=std::shared_ptr<Job>;
@@ -49,6 +51,7 @@ static void CALLBACK run(PTP_CALLBACK_INSTANCE instance,void* context) noexcept 
         std::lock_guard guard(job.lock);
         job.counts.record(L".",0,ERROR_GEN_FAILURE);
         job.counts.done=true;
+        job.dirty=true;
     }
     holder.reset();
     --live;
@@ -89,12 +92,14 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
     Task job;
     std::unique_ptr<Counts> shown;
     ui::Palette colors{};
+    bool pending{};
 
     // Explorer can retain the COM object after destroying the preview window.
     // Release per-pane state on either teardown path, keeping only host preferences.
     void releasePane() noexcept {
         if(job) job->cancel.request_stop();
         job.reset();
+        pending=false;
         shown.reset();
         if(icon) { DestroyIcon(icon); icon=nullptr; }
         if(brush) { DeleteObject(brush); brush=nullptr; }
@@ -103,6 +108,8 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
     void refresh() noexcept {
         {
             std::lock_guard guard(job->lock);
+            if(!job->dirty) return;
+            job->dirty=false;
             *shown=job->counts;
         }
         const auto& c=*shown;
@@ -113,7 +120,7 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
         ui::notes(module,c,warning);
         swprintf_s(text,L"%s\r\n%s\r\n\r\n%s  %llu\r\n%s  %llu\r\n%s",
                    c.done?s[4]:s[0],value,s[1],c.files,s[2],c.dirs,warning);
-        wchar_t accessible[14336]{};
+        wchar_t accessible[16384]{};
         _snwprintf_s(accessible,_TRUNCATE,L"%s\n%s",PathFindFileNameW(path.c_str()),text);
         for(const auto& part:c.largest) {
             if(!part.bytes) break;
@@ -123,27 +130,38 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
             wcsncat_s(accessible,L"  ",_TRUNCATE);
             wcsncat_s(accessible,value,_TRUNCATE);
         }
-        if(c.types[0].bytes) {
+        wchar_t countLabel[64]{},countText[96]{};
+        LoadStringW(module,27,countLabel,64);
+        if(c.emptyDirs) {
+            wchar_t empty[64]{};
+            LoadStringW(module,26,empty,64);
+            swprintf_s(countText,L"\n%s · %s %llu",s[2],empty,c.emptyDirs);
+            wcsncat_s(accessible,countText,_TRUNCATE);
+        }
+        if(c.types[0].files) {
             wchar_t heading[64]{},none[64]{},other[64]{};
             LoadStringW(module,24,heading,64);
             LoadStringW(module,25,none,64);
             LoadStringW(module,8,other,64);
             wcsncat_s(accessible,L"\n",_TRUNCATE);
             wcsncat_s(accessible,heading,_TRUNCATE);
-            auto remaining=c.bytes;
-            auto append=[&](const wchar_t* name,uint64_t bytes) {
+            auto remaining=c.bytes,remainingFiles=c.files;
+            auto append=[&](const wchar_t* name,uint64_t bytes,uint64_t files) {
                 StrFormatByteSizeW(bytes,value,80);
                 wcsncat_s(accessible,L"\n",_TRUNCATE);
                 wcsncat_s(accessible,name,_TRUNCATE);
+                swprintf_s(countText,L"  %llu %s",files,countLabel);
+                wcsncat_s(accessible,countText,_TRUNCATE);
                 wcsncat_s(accessible,L"  ",_TRUNCATE);
                 wcsncat_s(accessible,value,_TRUNCATE);
             };
             for(auto& part:c.types) {
-                if(!part.bytes) break;
-                append(part.name[0]?part.name:none,part.bytes);
+                if(!part.files) break;
+                append(part.name[0]?part.name:none,part.bytes,part.files);
+                remainingFiles-=part.files;
                 remaining-=part.bytes;
             }
-            if(remaining) append(other,remaining);
+            if(remainingFiles) append(other,remaining,remainingFiles);
         }
         wchar_t rootLabel[64]{};
         LoadStringW(module,21,rootLabel,64);
@@ -167,7 +185,16 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
         }
         if(self) switch(msg) {
         case WM_TIMER:
-            if(self->job) self->refresh();
+            if(wp!=1 || !self->job) return 0;
+            if(self->pending) {
+                self->pending=false;
+                HRESULT hr;
+                try { hr=start(self->job); } catch(...) { hr=E_OUTOFMEMORY; }
+                if(SUCCEEDED(hr)) return 0;
+                self->job->counts.record(L".",0,ERROR_GEN_FAILURE);
+                self->job->counts.done=self->job->dirty=true;
+            }
+            self->refresh();
             return 0;
         case WM_SETTINGCHANGE:
         case WM_THEMECHANGED:
@@ -306,15 +333,15 @@ public:
         if(!font) { Unload(); return E_OUTOFMEMORY; }
         SendMessageW(label,WM_SETFONT,(WPARAM)font,TRUE);
         SetRect(&rect);
-        HRESULT hr;
         try {
             job=std::make_shared<Job>();
             job->path=path;
-            hr=start(job);
-        } catch(...) { hr=E_OUTOFMEMORY; }
-        if(FAILED(hr) || !SetTimer(panel,1,120,nullptr)) {
+        } catch(...) { Unload(); return E_OUTOFMEMORY; }
+        // Closing the pane before the first tick cancels the scan without queueing work.
+        pending=true;
+        if(!SetTimer(panel,1,55,nullptr)) {
             Unload();
-            return FAILED(hr)?hr:E_FAIL;
+            return E_FAIL;
         }
         refresh();
         ShowWindow(panel,SW_SHOWNOACTIVATE);

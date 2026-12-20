@@ -120,9 +120,13 @@ int wmain(int argc,wchar_t** argv) {
             auto label=GetWindow(panel,GW_CHILD);
             RECT bounds{};
             CHECK(label && GetClientRect(label,&bounds) && bounds.right==320 && bounds.bottom==300);
-            if(i%100==0) Sleep(150);
-            if(i%100==1) {
+            if(i%100<=1) {
+                Sleep(80);
+                MSG tick{};
+                while(PeekMessageW(&tick,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&tick);
                 Sleep(150);
+            }
+            if(i%100==1) {
                 MSG msg{};
                 while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
                 wchar_t buf[2048]{};
@@ -183,7 +187,9 @@ int wmain(int argc,wchar_t** argv) {
     std::ofstream(sample/L"file.b")<<"12";
     std::ofstream(sample/L"empty.zip");
     scan(sample.wstring(),{},[&](Counts v){c=v;});
-    CHECK(c.bytes==20 && c.files==8);
+    CHECK(c.bytes==20 && c.files==8 && !c.emptyDirs);
+    CHECK(c.types[0].files==2 && c.types[1].files==1 && c.types[2].files==2);
+    CHECK(c.types[3].files==1);
     CHECK(c.types[0].bytes==7 && std::wstring_view(c.types[0].name)==L".jpg");
     CHECK(c.types[1].bytes==5 && std::wstring_view(c.types[1].name)==L".gz");
     CHECK(c.types[2].bytes==4 && !c.types[2].name[0]);
@@ -203,6 +209,15 @@ int wmain(int argc,wchar_t** argv) {
         CHECK(c.largest[i].bytes==43-i);
         CHECK(c.byType[i][0]==40-i && c.byType[i][1]==3);
     }
+    auto empty=sample/L"nested";
+    fs::create_directories(empty/L"leaf");
+    fs::create_directory(empty/L"contains");
+    std::ofstream(empty/L"contains"/L"zero.txt");
+    scan(empty.wstring(),{},[&](Counts v){c=v;});
+    CHECK(c.emptyDirs==1 && c.dirs==2 && c.files==1 && !c.bytes);
+    CHECK(c.types[0].files==1 && ui::typeLayout(c,100).rows==1);
+    scan((empty/L"leaf").wstring(),{},[&](Counts v){c=v;});
+    CHECK(!c.emptyDirs && !c.files && !c.dirs);
     Counts many;
     for(int i=1;i<=100;i++) {
         many.include(Share{uint64_t(i),L"entry"});
