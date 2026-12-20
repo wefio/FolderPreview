@@ -22,16 +22,18 @@ struct Counts {
     std::array<Share,32> largest{};
     std::array<Share,4> types{};
     uint64_t elapsedMs{}, direct{};
-    void include(const Share& entry) {
-        if (!entry.bytes || entry.bytes<largest.back().bytes) return;
+    std::array<std::array<uint64_t,4>,32> byType{};
+    size_t include(const Share& entry) {
+        if (!entry.bytes || entry.bytes<largest.back().bytes) return largest.size();
         for(size_t i=0;i<largest.size();++i) {
             auto& current=largest[i];
             if(entry.bytes<current.bytes ||
                (entry.bytes==current.bytes && wcscmp(entry.name,current.name)>=0)) continue;
             std::move_backward(largest.begin()+i,largest.end()-1,largest.end());
             current=entry;
-            break;
+            return i;
         }
+        return largest.size();
     }
     uint64_t bytes{}, files{}, dirs{}, errors{}, links{}, otherReparse{};
     // Bound snapshot size even when a whole tree is inaccessible.
@@ -107,6 +109,11 @@ template<class Publish>
 void scan(std::wstring root, std::stop_token stop, Publish publish) {
     Counts total;
     Extensions extensions;
+    // Keep full extension totals only for retained subtrees and the current one.
+    // The global top four may change after any subtree finishes.
+    using Histogram=decltype(extensions.totals);
+    std::array<Histogram,32> retained;
+    Histogram current;
     std::vector<std::wstring> todo{extended(std::move(root))};
     const size_t prefix=todo.front().size()+(todo.front().back()!=L'\\');
     auto relative=[prefix](std::wstring_view path) -> std::wstring_view {
@@ -123,9 +130,14 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
     Share active;
     auto report=[&](bool done) {
         auto snapshot=total;
-        if(active.name[0]) {
-            active.bytes=total.bytes-baseline;
-            snapshot.include(active);
+        active.bytes=total.bytes-baseline;
+        auto rank=active.name[0]?snapshot.include(active):retained.size();
+        for(size_t i=0;i<retained.size() && snapshot.largest[i].bytes;++i) {
+            const auto& counts=i==rank?current:retained[i-(i>rank)];
+            for(size_t j=0;j<snapshot.types.size() && snapshot.types[j].bytes;++j) {
+                auto it=counts.find(snapshot.types[j].name);
+                if(it!=counts.end()) snapshot.byType[i][j]=it->second;
+            }
         }
         snapshot.elapsedMs=GetTickCount64()-started;
         snapshot.done=done;
@@ -138,7 +150,14 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
         atRoot=false;
         if(!rootDir && todo.size()<siblings) {
             active.bytes=total.bytes-baseline;
-            if(active.name[0]) total.include(active);
+            if(active.name[0]) {
+                auto rank=total.include(active);
+                if(rank<retained.size()) {
+                    std::move_backward(retained.begin()+rank,retained.end()-1,retained.end());
+                    retained[rank]=std::move(current);
+                }
+                current.clear();
+            }
             baseline=total.bytes;
             siblings=todo.size();
             wcsncpy_s(active.name,dir.c_str()+dir.find_last_of(L'\\')+1,_TRUNCATE);
@@ -184,6 +203,7 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
                 auto bytes=(uint64_t(data.nFileSizeHigh)<<32) + data.nFileSizeLow;
                 total.bytes+=bytes;
                 extensions.add(total,name,bytes);
+                if(!rootDir && bytes) current[extensions.key]+=bytes;
                 if(rootDir) total.direct=total.bytes;
             }
             auto now = GetTickCount64();

@@ -188,8 +188,21 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(c.types[1].bytes==5 && std::wstring_view(c.types[1].name)==L".gz");
     CHECK(c.types[2].bytes==4 && !c.types[2].name[0]);
     CHECK(c.types[3].bytes==2 && std::wstring_view(c.types[3].name)==L".b");
-    CHECK(ui::typeLayout(c,182).rest==2 && ui::typeLayout(c,110).rest==13);
-    CHECK(!ui::typeLayout(c,109).rows);
+    CHECK(ui::typeLayout(c,156).rest==2 && ui::typeLayout(c,84).rest==13);
+    CHECK(!ui::typeLayout(c,83).rows);
+    CHECK(c.byType[0][0]==3 && c.byType[0][1]==0);
+    for(int i=1;i<=40;i++) {
+        auto folder=sample/std::to_wstring(i);
+        fs::create_directory(folder);
+        std::ofstream(folder/L"a.json")<<std::string(i,'a');
+        std::ofstream(folder/L"b.JPG")<<"123";
+    }
+    scan(sample.wstring(),{},[&](Counts v){c=v;});
+    CHECK(c.types[0].bytes==820 && c.types[1].bytes==127);
+    for(int i=0;i<32;i++) {
+        CHECK(c.largest[i].bytes==43-i);
+        CHECK(c.byType[i][0]==40-i && c.byType[i][1]==3);
+    }
     Counts many;
     for(int i=1;i<=100;i++) {
         many.include(Share{uint64_t(i),L"entry"});

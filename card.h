@@ -98,7 +98,7 @@ inline Chart chartLayout(const Counts& c,int available) {
 }
 inline Chart typeLayout(const Counts& c,int room) {
     constexpr int stride=24;
-    int capacity=std::min(5,(room-62)/stride);
+    int capacity=std::min(5,(room-36)/stride);
     if(capacity<1 || !c.types[0].bytes) return {};
     int n=0;
     auto rest=c.bytes;
@@ -145,85 +145,98 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
     number(c.files,files);
     number(c.dirs,dirs);
     int l=std::max(w<270?12:20,(w-560)/2),r=w-l,span=r-l;
-    // Expand spacing gradually so growing the pane never removes a chart row.
     const bool showTypes=span>=190 && c.types[0].bytes;
-    const int extra=span<230?0:std::clamp((h-(showTypes?575:410))/3,0,45);
-    bool compact=extra<45;
-    int start=10+extra*8/45;
-    bool header=h>=260;
-    int y=header?70+extra*24/45:start;
-    int stats=y+59+extra*11/45;
-    int divider=header?187+extra:stats+58;
-    int room=span>=128?h-divider-90:0;
+    const int mid=l+span/2;
+    int start=h<420?8:14;
+    int stats=start+(h<420?52:61);
+    int divider=stats+57;
+    int room=span>=128?h-divider-58:0;
     int reserve=std::min(2,chartLayout(c,room).rows)*34+int(c.shown)*26;
     auto types=typeLayout(c,showTypes?room-reserve:0);
-    int typeHeight=types.rows?62+types.rows*types.stride:0;
+    int typeHeight=types.rows?36+types.rows*types.stride:0;
     const auto [n,rows,stride,rest]=chartLayout(c,room-typeHeight);
-    int footer=divider+(rows?51+stride*rows:0);
-    if(header) {
-        int side=compact?30:40;
-        int offset=span<165||!icon?0:side+12;
-        if(offset) DrawIconEx(dc,px(l),px(start+2),icon,px(side),px(side),0,nullptr,DI_NORMAL);
-        auto name=PathFindFileNameW(path.c_str());
-        text(l+offset,start-2,r,compact?17:20,p.ink,*name?name:path.c_str(),600);
-        text(l+offset,start+(compact?20:25),r,14,p.muted,s[6]);
-        box(l,y-(compact?9:15),r,y-(compact?9:15)+1,0,p.line);
+    int footer=divider+(rows?19+stride*rows:0);
+    auto name=PathFindFileNameW(path.c_str());
+    int size=std::clamp((span-12)/int(std::max<size_t>(12,std::max(wcslen(files),wcslen(dirs))+2)),12,20);
+    if(span>=180) {
+        int offset=icon?21:0;
+        if(icon) DrawIconEx(dc,px(l),px(start+2),icon,px(16),px(16),0,nullptr,DI_NORMAL);
+        text(l+offset,start,mid-5,14,p.muted,s[6]);
+        text(l,start+20,mid-5,size,p.ink,*name?name:path.c_str(),600);
+        text(mid+4,start,r,14,p.muted,s[5]);
+        text(mid+4,start+20,r,size,p.ink,value,600);
+    } else {
+        text(l,start,r,13,p.muted,*name?name:path.c_str());
+        text(l,start+20,r,17,p.ink,value,600);
     }
-    text(l,y,r,14,p.muted,s[5]);
-    text(l,y+19,r,std::clamp(span/6,16,compact?24:30),p.ink,value,600);
-    if(h>=stats+50) {
-        int mid=l+span/2;
+    if(h>=stats+48) {
         text(l,stats,mid-4,14,p.muted,s[2]);
         text(mid+4,stats,r,14,p.muted,s[3]);
-        int size=std::clamp((span-12)/int(std::max<size_t>(8,std::max(wcslen(files),wcslen(dirs))+2)),12,20);
-        text(l,stats+21,mid-3,size,p.ink,files,600);
-        text(mid+4,stats+21,r,size,p.ink,dirs,600);
+        text(l,stats+20,mid-3,size,p.ink,files,600);
+        text(mid+4,stats+20,r,size,p.ink,dirs,600);
     }
+    const bool dark=GetRValue(p.bg)<128;
+    COLORREF colors[]={dark?RGB(114,159,218):RGB(53,112,183),
+        dark?RGB(82,177,155):RGB(18,135,114),dark?RGB(220,169,78):RGB(189,122,23),
+        dark?RGB(166,144,207):RGB(129,95,179),RGB(143,149,159)};
+    auto colorFor=[&](int j){return p.line==p.ink?p.ink:colors[j<types.named?j:4];};
+    auto percentage=[&](int top,uint64_t bytes) {
+        double percent=100.*bytes/c.bytes;
+        if(percent<1) wcscpy_s(value,L"<1%");
+        else if(percent>99 && bytes<c.bytes) wcscpy_s(value,L">99%");
+        else swprintf_s(value,L"%.0f%%",percent);
+        text(r-42,top,r,13,p.muted,value,400,DT_RIGHT);
+    };
+    auto segments=[&](int y,int height,const auto& parts,uint64_t bytes,int length) {
+        uint64_t cumulative=0;
+        int left=l;
+        for(int j=0;j<=types.named;++j) {
+            auto amount=j<types.named?parts[j]:bytes-cumulative;
+            if(!amount) continue;
+            cumulative+=amount;
+            int end=l+int(double(cumulative)/bytes*length+0.5);
+            if(end<=left) continue;
+            box(left,y,end,y+height,std::min(2,(end-left)/2),colorFor(j));
+            left=end+(height>=8?2:0);
+        }
+    };
     if(rows) {
         box(l,divider,r,divider+1,0,p.line);
-        text(l,divider+12,r,16,p.ink,s[7],600);
+        std::array<uint64_t,4> remaining{};
+        for(int j=0;j<types.named;++j) remaining[j]=c.types[j].bytes;
         for(int i=0;i<rows;i++) {
             auto bytes=i<n?c.largest[i].bytes:rest;
             auto title=i<n?c.largest[i].name:s[c.direct==rest?10:8];
             StrFormatByteSizeW(bytes,value,80);
-            int top=divider+40+i*stride;
-            int split=r-(compact?78:94);
-            text(l,top,split-3,compact?13:14,p.ink,title);
-            text(split,top,r,compact?13:14,p.ink,value,400,DT_RIGHT);
-            int bar=top+(stride<44?22:25);
-            box(l,bar,r,bar+4,2,p.track);
-            int filled=std::max(2,int(double(bytes)/double(c.bytes)*span+0.5));
-            box(l,bar,l+filled,bar+4,2,p.bar);
+            int top=divider+10+i*stride;
+            int end=span>=190?r-43:r;
+            text(l,top,end-82,13,p.ink,title);
+            text(end-79,top,end,13,p.ink,value,400,DT_RIGHT);
+            if(span>=190) percentage(top,bytes);
+            int bar=top+22;
+            box(l,bar,r,bar+5,2,p.track);
+            int filled=std::max(2,int(double(bytes)/c.bytes*span+0.5));
+            if(types.rows) {
+                segments(bar,5,i<n?c.byType[i]:remaining,bytes,filled);
+                if(i<n) for(int j=0;j<types.named;++j) remaining[j]-=c.byType[i][j];
+            } else box(l,bar,l+filled,bar+5,2,p.bar);
         }
     }
     if(types.rows) {
-        const bool dark=GetRValue(p.bg)<128;
-        COLORREF colors[]={dark?RGB(114,159,218):RGB(53,112,183),
-            dark?RGB(82,177,155):RGB(18,135,114),dark?RGB(220,169,78):RGB(189,122,23),
-            dark?RGB(166,144,207):RGB(129,95,179),RGB(143,149,159)};
         box(l,footer,r,footer+1,0,p.line);
-        text(l,footer+10,r,16,p.ink,s[24],600);
-        uint64_t cumulative=0;
-        int left=l;
+        std::array<uint64_t,4> totals{};
+        for(int j=0;j<types.named;++j) totals[j]=c.types[j].bytes;
+        segments(footer+12,8,totals,c.bytes,span);
         for(int i=0;i<types.rows;i++) {
             bool other=i>=types.named;
             auto bytes=other?types.rest:c.types[i].bytes;
             auto title=other?s[8]:(c.types[i].name[0]?c.types[i].name:s[25]);
-            auto color=p.line==p.ink?p.ink:colors[other?4:i];
-            cumulative+=bytes;
-            int end=l+int(double(cumulative)/c.bytes*span+0.5);
-            if(end>left) box(left,footer+39,end,footer+47,2,color);
-            left=end+2;
-            int top=footer+53+i*types.stride;
-            box(l,top+6,l+8,top+14,4,color);
+            int top=footer+27+i*types.stride;
+            box(l,top+6,l+8,top+14,4,colorFor(i));
             text(l+15,top,r-125,13,p.ink,title);
             StrFormatByteSizeW(bytes,value,80);
             text(r-122,top,r-43,13,p.ink,value,400,DT_RIGHT);
-            double percent=100.*bytes/c.bytes;
-            if(percent<1) wcscpy_s(value,L"<1%");
-            else if(percent>99 && bytes<c.bytes) wcscpy_s(value,L">99%");
-            else swprintf_s(value,L"%.0f%%",percent);
-            text(r-42,top,r,13,p.muted,value,400,DT_RIGHT);
+            percentage(top,bytes);
         }
         footer+=typeHeight;
     }
