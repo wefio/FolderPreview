@@ -109,6 +109,10 @@ int wmain(int argc,wchar_t** argv) {
         }
     }
     CHECK(ui::chartLayout(many,1800).named==32);
+    many.record(L"subdir\\link",IO_REPARSE_TAG_MOUNT_POINT,0);
+    auto standard=ui::chartLayout(many,271);
+    CHECK(standard.named==5 && standard.rest>0 && standard.rows*standard.stride+46<=271);
+    CHECK(ui::chartLayout(many,510).named>standard.named);
     init.Reset();view.Reset();factory.Reset();
     for(int j=0;j<200 && ready()!=S_OK;j++) Sleep(10);
     CHECK(ready()==S_OK);

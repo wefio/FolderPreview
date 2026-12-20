@@ -76,7 +76,10 @@ struct Chart {
 inline Chart chartLayout(const Counts& c,int available) {
     // Keep up to four chart rows before distributing extra room to details.
     constexpr int minRow=34;
-    int reserve=std::clamp(available-4*minRow,0,int(c.shown)*26);
+    int details=int(c.shown)*26;
+    for(size_t i=0;i<c.shown;++i)
+        if(wcschr(c.excluded[i].path,L'\\')) details+=20;
+    int reserve=std::clamp(available-4*minRow,0,details);
     int room=available-reserve;
     if(room<minRow || !c.bytes) return {};
     int capacity=room/minRow;
@@ -128,12 +131,14 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
     number(c.files,files);
     number(c.dirs,dirs);
     int l=std::max(w<270?12:20,(w-560)/2),r=w-l,span=r-l;
-    bool compact=h<560||span<230;
-    int start=compact?10:18;
+    // Expand spacing gradually so growing the pane never removes a chart row.
+    const int extra=span<230?0:std::clamp((h-410)/3,0,45);
+    bool compact=extra<45;
+    int start=10+extra*8/45;
     bool header=h>=260;
-    int y=start+(header?(compact?60:76):0);
-    int stats=y+(compact?59:70);
-    int divider=stats+(compact?58:68);
+    int y=header?70+extra*24/45:start;
+    int stats=y+59+extra*11/45;
+    int divider=header?187+extra:stats+58;
     const auto [n,rows,stride,rest]=chartLayout(c,span>=128?h-divider-90:0);
     int footer=divider+(rows?51+stride*rows:0);
     if(header) {
