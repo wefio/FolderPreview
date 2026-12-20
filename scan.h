@@ -81,7 +81,7 @@ class RecentScans {
     std::mutex lock;
     std::array<std::unique_ptr<Entry>,8> slots;
 public:
-    static constexpr ULONGLONG threshold=2000, lifetime=15000;
+    static constexpr ULONGLONG threshold=2000, lifetime=60000;
     bool read(const std::wstring& path,Counts& out,ULONGLONG now=GetTickCount64()) {
         std::lock_guard guard(lock);
         for(auto& slot:slots) {

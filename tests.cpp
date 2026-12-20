@@ -87,8 +87,8 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(!recent.read(L"partial",c,124));
     recent.remember(L"4",snapshot,121);
     CHECK(!recent.read(L"4",c,122));
-    CHECK(recent.read(L"11",c,110+RecentScans::lifetime));
-    CHECK(!recent.read(L"11",c,111+RecentScans::lifetime));
+    CHECK(recent.read(L"11",c,111+59999));
+    CHECK(!recent.read(L"11",c,111+60000));
     auto mod=LoadLibraryW(argv[1]);
     CHECK(mod);
     auto get=reinterpret_cast<decltype(&DllGetClassObject)>(GetProcAddress(mod,"DllGetClassObject"));
