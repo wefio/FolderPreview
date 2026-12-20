@@ -6,6 +6,7 @@
 #include <memory>
 #include <cstdint>
 
+#include <unordered_map>
 #include <array>
 #include <algorithm>
 
@@ -19,6 +20,7 @@ struct Exclusion {
 };
 struct Counts {
     std::array<Share,32> largest{};
+    std::array<Share,4> types{};
     uint64_t elapsedMs{}, direct{};
     void include(const Share& entry) {
         if (!entry.bytes || entry.bytes<largest.back().bytes) return;
@@ -66,9 +68,45 @@ inline std::wstring extended(std::wstring path) {
     return LR"(\\?\)" + path;
 }
 
+// Only the four leaders travel with progress updates. Map entries stay on the scan thread.
+struct Extensions {
+    std::unordered_map<std::wstring,uint64_t> totals;
+    std::wstring key;
+    void add(Counts& c,std::wstring_view name,uint64_t bytes) {
+        if(!bytes) return;
+        auto dot=name.rfind(L'.');
+        key.clear();
+        if(dot!=name.npos && dot && dot+1<name.size()) {
+            key.assign(name.substr(dot));
+            for(auto& ch:key) {
+                if(ch>127) {
+                    CharLowerBuffW(key.data(),DWORD(key.size()));
+                    break;
+                }
+                if(ch>=L'A' && ch<=L'Z') ch+=L'a'-L'A';
+            }
+        }
+        auto sum=(totals[key]+=bytes);
+        auto& top=c.types;
+        if(sum<top.back().bytes) return;
+        auto pos=top.begin();
+        while(pos!=top.end() && (pos->bytes>sum ||
+              (pos->bytes==sum && key.compare(pos->name)>0))) ++pos;
+        if(pos==top.end()) return;
+        // A growing type can only move up. Remove its previous rank if present.
+        auto old=std::find_if(pos,top.end(),[&](const Share& s){return s.bytes && key==s.name;});
+        if(old==pos) { pos->bytes=sum; return; }
+        if(old==top.end()) old=top.end()-1;
+        if(pos!=old) std::move_backward(pos,old,old+1);
+        pos->bytes=sum;
+        wcscpy_s(pos->name,key.c_str());
+    }
+};
+
 template<class Publish>
 void scan(std::wstring root, std::stop_token stop, Publish publish) {
     Counts total;
+    Extensions extensions;
     std::vector<std::wstring> todo{extended(std::move(root))};
     const size_t prefix=todo.front().size()+(todo.front().back()!=L'\\');
     auto relative=[prefix](std::wstring_view path) -> std::wstring_view {
@@ -143,7 +181,9 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
                 if(rootDir) siblings=todo.size();
             } else {
                 ++total.files;
-                total.bytes += (uint64_t(data.nFileSizeHigh)<<32) + data.nFileSizeLow;
+                auto bytes=(uint64_t(data.nFileSizeHigh)<<32) + data.nFileSizeLow;
+                total.bytes+=bytes;
+                extensions.add(total,name,bytes);
                 if(rootDir) total.direct=total.bytes;
             }
             auto now = GetTickCount64();

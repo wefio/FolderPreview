@@ -96,6 +96,20 @@ inline Chart chartLayout(const Counts& c,int available) {
     int rows=n+(rest?1:0);
     return {n,rows,std::clamp(room/rows,minRow,48),rest};
 }
+inline Chart typeLayout(const Counts& c,int room) {
+    constexpr int stride=24;
+    int capacity=std::min(5,(room-62)/stride);
+    if(capacity<1 || !c.types[0].bytes) return {};
+    int n=0;
+    auto rest=c.bytes;
+    for(auto& part:c.types) {
+        if(!part.bytes || n==capacity || (n+1==capacity && part.bytes<rest)) break;
+        rest-=part.bytes;
+        ++n;
+    }
+    if(!n) return {};
+    return {n,n+int(rest!=0),stride,rest};
+}
 inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::wstring& path,
                    const Counts& c, const Palette& p,HFONT base,HICON icon) noexcept {
     auto px=[&](int n){return MulDiv(n,dpi,96);};
@@ -125,21 +139,26 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         SelectObject(dc,old);
         DeleteObject(font);
     };
-    wchar_t s[24][64]{},value[80]{},files[64]{},dirs[64]{},status[640]{};
-    for(int i=1;i<=23;i++) LoadStringW(mod,i,s[i],64);
+    wchar_t s[26][64]{},value[80]{},files[64]{},dirs[64]{},status[640]{};
+    for(int i=1;i<=25;i++) LoadStringW(mod,i,s[i],64);
     StrFormatByteSizeW(c.bytes,value,80);
     number(c.files,files);
     number(c.dirs,dirs);
     int l=std::max(w<270?12:20,(w-560)/2),r=w-l,span=r-l;
     // Expand spacing gradually so growing the pane never removes a chart row.
-    const int extra=span<230?0:std::clamp((h-410)/3,0,45);
+    const bool showTypes=span>=190 && c.types[0].bytes;
+    const int extra=span<230?0:std::clamp((h-(showTypes?575:410))/3,0,45);
     bool compact=extra<45;
     int start=10+extra*8/45;
     bool header=h>=260;
     int y=header?70+extra*24/45:start;
     int stats=y+59+extra*11/45;
     int divider=header?187+extra:stats+58;
-    const auto [n,rows,stride,rest]=chartLayout(c,span>=128?h-divider-90:0);
+    int room=span>=128?h-divider-90:0;
+    int reserve=std::min(2,chartLayout(c,room).rows)*34+int(c.shown)*26;
+    auto types=typeLayout(c,showTypes?room-reserve:0);
+    int typeHeight=types.rows?62+types.rows*types.stride:0;
+    const auto [n,rows,stride,rest]=chartLayout(c,room-typeHeight);
     int footer=divider+(rows?51+stride*rows:0);
     if(header) {
         int side=compact?30:40;
@@ -176,6 +195,37 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
             int filled=std::max(2,int(double(bytes)/double(c.bytes)*span+0.5));
             box(l,bar,l+filled,bar+4,2,p.bar);
         }
+    }
+    if(types.rows) {
+        const bool dark=GetRValue(p.bg)<128;
+        COLORREF colors[]={dark?RGB(114,159,218):RGB(53,112,183),
+            dark?RGB(82,177,155):RGB(18,135,114),dark?RGB(220,169,78):RGB(189,122,23),
+            dark?RGB(166,144,207):RGB(129,95,179),RGB(143,149,159)};
+        box(l,footer,r,footer+1,0,p.line);
+        text(l,footer+10,r,16,p.ink,s[24],600);
+        uint64_t cumulative=0;
+        int left=l;
+        for(int i=0;i<types.rows;i++) {
+            bool other=i>=types.named;
+            auto bytes=other?types.rest:c.types[i].bytes;
+            auto title=other?s[8]:(c.types[i].name[0]?c.types[i].name:s[25]);
+            auto color=p.line==p.ink?p.ink:colors[other?4:i];
+            cumulative+=bytes;
+            int end=l+int(double(cumulative)/c.bytes*span+0.5);
+            if(end>left) box(left,footer+39,end,footer+47,2,color);
+            left=end+2;
+            int top=footer+53+i*types.stride;
+            box(l,top+6,l+8,top+14,4,color);
+            text(l+15,top,r-125,13,p.ink,title);
+            StrFormatByteSizeW(bytes,value,80);
+            text(r-122,top,r-43,13,p.ink,value,400,DT_RIGHT);
+            double percent=100.*bytes/c.bytes;
+            if(percent<1) wcscpy_s(value,L"<1%");
+            else if(percent>99 && bytes<c.bytes) wcscpy_s(value,L">99%");
+            else swprintf_s(value,L"%.0f%%",percent);
+            text(r-42,top,r,13,p.muted,value,400,DT_RIGHT);
+        }
+        footer+=typeHeight;
     }
     if(footer+31>h) return;
     const int space=h-footer-38;

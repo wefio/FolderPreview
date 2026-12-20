@@ -172,6 +172,24 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(ui::chartLayout(c,30).rows==0);
     c.record(L"junction",IO_REPARSE_TAG_MOUNT_POINT,0);
     CHECK(ui::chartLayout(c,196).rows==5);
+    auto sample=dir/L"extensions";
+    fs::create_directories(sample/L"inner");
+    std::ofstream(sample/L"a.JPG")<<"1234";
+    std::ofstream(sample/L"inner"/L"b.jpg")<<"123";
+    std::ofstream(sample/L".gitignore")<<"12";
+    std::ofstream(sample/L"README")<<"12";
+    std::ofstream(sample/L"archive.tar.GZ")<<"12345";
+    std::ofstream(sample/L"file.c")<<"12";
+    std::ofstream(sample/L"file.b")<<"12";
+    std::ofstream(sample/L"empty.zip");
+    scan(sample.wstring(),{},[&](Counts v){c=v;});
+    CHECK(c.bytes==20 && c.files==8);
+    CHECK(c.types[0].bytes==7 && std::wstring_view(c.types[0].name)==L".jpg");
+    CHECK(c.types[1].bytes==5 && std::wstring_view(c.types[1].name)==L".gz");
+    CHECK(c.types[2].bytes==4 && !c.types[2].name[0]);
+    CHECK(c.types[3].bytes==2 && std::wstring_view(c.types[3].name)==L".b");
+    CHECK(ui::typeLayout(c,182).rest==2 && ui::typeLayout(c,110).rest==13);
+    CHECK(!ui::typeLayout(c,109).rows);
     Counts many;
     for(int i=1;i<=100;i++) {
         many.include(Share{uint64_t(i),L"entry"});

@@ -123,6 +123,28 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
             wcsncat_s(accessible,L"  ",_TRUNCATE);
             wcsncat_s(accessible,value,_TRUNCATE);
         }
+        if(c.types[0].bytes) {
+            wchar_t heading[64]{},none[64]{},other[64]{};
+            LoadStringW(module,24,heading,64);
+            LoadStringW(module,25,none,64);
+            LoadStringW(module,8,other,64);
+            wcsncat_s(accessible,L"\n",_TRUNCATE);
+            wcsncat_s(accessible,heading,_TRUNCATE);
+            auto remaining=c.bytes;
+            auto append=[&](const wchar_t* name,uint64_t bytes) {
+                StrFormatByteSizeW(bytes,value,80);
+                wcsncat_s(accessible,L"\n",_TRUNCATE);
+                wcsncat_s(accessible,name,_TRUNCATE);
+                wcsncat_s(accessible,L"  ",_TRUNCATE);
+                wcsncat_s(accessible,value,_TRUNCATE);
+            };
+            for(auto& part:c.types) {
+                if(!part.bytes) break;
+                append(part.name[0]?part.name:none,part.bytes);
+                remaining-=part.bytes;
+            }
+            if(remaining) append(other,remaining);
+        }
         wchar_t rootLabel[64]{};
         LoadStringW(module,21,rootLabel,64);
         for(size_t i=0;i<c.shown;++i) {
