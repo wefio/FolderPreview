@@ -2,6 +2,8 @@
 
 Windows x64 文件夹大小预览扩展。已在 Windows 11 build 26300 的资源管理器原生预览窗格中验证普通文件夹的显示和切换。
 
+[下载 Windows x64 安装包](https://github.com/wefio/FolderPreview/releases/latest)
+
 ## 使用方法
 
 安装后，在资源管理器按 Alt + P 打开预览窗格，选中普通文件夹即可查看递归大小、文件数和子文件夹数。切换选择时窗格随之更新。
@@ -70,4 +72,6 @@ $uninstall = "$env:LOCALAPPDATA\Programs\FolderPreview\unins000.exe"
 
 早期临时安装和卸载退出码均为 0。模拟冲突时安装退出码 7，原值不变。未测试 Windows 10、系统级安装或 WinGet 发布。
 
-发布前仍需验证大目录扫描中切换及关闭时的取消、升级和卸载。安装 AppId 固定为 FolderPreview.6C3E17B9。确认发布者、许可证和托管地址后，才可用固定版本 URL 和 SHA256 生成 WinGet 清单。
+## 许可证
+
+FolderPreview 采用 [MIT + NO CLAUDE License（MITNC-1.0）](LICENSE)，标识为 `LicenseRef-MITNC-1.0`。该许可证对 Anthropic 及第 2 条定义的相关主体设有授权限制。再分发时请附带完整许可证。

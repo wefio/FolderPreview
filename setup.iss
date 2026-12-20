@@ -20,6 +20,7 @@ UninstallDisplayName=FolderPreview
 VersionInfoVersion={#Version}.0
 
 [Files]
+Source: "LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "build\Release\FolderPreview.dll"; DestDir: "{app}"; DestName: "FolderPreview-{#Version}.dll"; Flags: ignoreversion
 
 [Code]
