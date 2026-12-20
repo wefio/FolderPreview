@@ -5,6 +5,9 @@
 #include <fstream>
 #include <iostream>
 #include <chrono>
+#ifdef _DEBUG
+#include <crtdbg.h>
+#endif
 using Microsoft::WRL::ComPtr;
 namespace fs=std::filesystem;
 #define CHECK(x) do { if(!(x)) { std::cerr<<"Failed at "<<__LINE__<<" "<<#x<<std::endl; return 1; } } while(false)
@@ -149,6 +152,95 @@ int wmain(int argc,wchar_t** argv) {
     const int unloadResult=retained(false);
     const int closeResult=retained(true);
     CHECK(unloadResult==0 && closeResult==0);
+#ifdef _DEBUG
+    if(argc==3 && !wcscmp(argv[2],L"--leaks")) {
+        _CrtSetReportMode(_CRT_WARN,_CRTDBG_MODE_FILE);
+        _CrtSetReportFile(_CRT_WARN,_CRTDBG_FILE_STDERR);
+        const bool trace=IsDebuggerPresent()!=FALSE;
+        auto batch=[&](int count)->int {
+            for(int i=0;i<count;i++) {
+                ComPtr<IPreviewHandler> handler;
+                ComPtr<IInitializeWithFile> file;
+                CHECK(SUCCEEDED(factory->CreateInstance(nullptr,IID_PPV_ARGS(&handler))));
+                CHECK(SUCCEEDED(handler.As(&file)));
+                CHECK(SUCCEEDED(file->Initialize(dir.c_str(),STGM_READ)));
+                RECT full{0,0,540,890};
+                CHECK(SUCCEEDED(handler->SetWindow(parent,&full)));
+                CHECK(SUCCEEDED(handler->DoPreview()));
+                auto panel=GetWindow(parent,GW_CHILD);
+                auto label=GetWindow(panel,GW_CHILD);
+                CHECK(label);
+                // Drive the timer explicitly, skipping the debounce delay only in this test.
+                SendMessageW(panel,WM_TIMER,1,0);
+                wchar_t buf[2048]{};
+                for(int j=0;j<1000 && !wcsstr(buf,L"子目录");++j) {
+                    Sleep(1);
+                    SendMessageW(panel,WM_TIMER,1,0);
+                    GetWindowTextW(label,buf,2048);
+                }
+                CHECK(wcsstr(buf,L"子目录"));
+                auto dc=GetDC(label);
+                CHECK(dc);
+                DRAWITEMSTRUCT draw{};
+                draw.hDC=dc;
+                draw.hwndItem=label;
+                draw.rcItem=full;
+                CHECK(SendMessageW(panel,WM_DRAWITEM,0,LPARAM(&draw)));
+                ReleaseDC(label,dc);
+                if(i%2) {
+                    CHECK(DestroyWindow(parent));
+                    parent=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,400,400,nullptr,nullptr,nullptr,nullptr);
+                    CHECK(parent);
+                }
+                CHECK(SUCCEEDED(handler->Unload()));
+            }
+            GdiFlush();
+            Sleep(100);
+            return 0;
+        };
+        CHECK(!batch(12));
+        _CrtMemState before{},after{},delta{};
+        _CrtMemCheckpoint(&before);
+        auto allocation=_malloc_dbg(137,_NORMAL_BLOCK,__FILE__,__LINE__);
+        _CrtMemCheckpoint(&after);
+        CHECK(_CrtMemDifference(&delta,&before,&after));
+        CHECK(delta.lSizes[_NORMAL_BLOCK]==137);
+        _free_dbg(allocation,_NORMAL_BLOCK);
+        printf("CRT positive control: 137 bytes detected and released\n");
+        if(trace) {
+            DebugBreak();
+            HANDLE control=CreateEventW(nullptr,FALSE,FALSE,nullptr);
+            CHECK(control);
+            printf("handle positive control: %p\n",control);
+            DebugBreak();
+            CloseHandle(control);
+        }
+        auto process=GetCurrentProcess();
+        const auto gdi=GetGuiResources(process,GR_GDIOBJECTS);
+        const auto user=GetGuiResources(process,GR_USEROBJECTS);
+        for(int round=1;round<=3;++round) {
+            if(trace) DebugBreak();
+            _CrtMemCheckpoint(&before);
+            CHECK(!batch(100));
+            _CrtMemCheckpoint(&after);
+            if(trace) DebugBreak();
+            DWORD handles{};
+            CHECK(GetProcessHandleCount(process,&handles));
+            printf("round %d: CRT blocks %zu -> %zu bytes %zu -> %zu, handles %lu GDI %lu -> %lu USER %lu -> %lu\n",
+                round,before.lCounts[_NORMAL_BLOCK],after.lCounts[_NORMAL_BLOCK],
+                before.lSizes[_NORMAL_BLOCK],after.lSizes[_NORMAL_BLOCK],handles,gdi,
+                GetGuiResources(process,GR_GDIOBJECTS),user,GetGuiResources(process,GR_USEROBJECTS));
+            if(_CrtMemDifference(&delta,&before,&after)) {
+                _CrtMemDumpStatistics(&delta);
+                _CrtMemDumpAllObjectsSince(&before);
+                return 1;
+            }
+            CHECK(GetGuiResources(process,GR_GDIOBJECTS)==gdi && GetGuiResources(process,GR_USEROBJECTS)==user);
+        }
+        puts("Leak regression passed");
+        argc=2;
+    }
+#endif
     if(argc>=3) {
         auto slow=fs::absolute(argv[2]);
         CHECK(fs::is_directory(slow));

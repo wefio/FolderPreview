@@ -48,3 +48,18 @@ ctest --test-dir build -C Release --output-on-failure
 - 最终版本在资源管理器执行 100 次切换，每 25 次验证一次，外加 5 次开关。第 100 次和开关结束时均为 250 个句柄、GDI 53、USER 26。关闭测试窗口后 5 秒采样时宿主已退出。
 - 早期测量中，单窗格 60 次开关，句柄 257 → 268，最后 15 次持平。末尾另一测试窗口的 COM 引用不可用。缓存试验阶段另一次切换在第 75 次等待超时，未读到窗格控件。以上两轮均不计作完整通过。
 - 另行连续关闭 16 个测试窗口，宿主句柄 269 → 403，随后原窗格不可用。按同一进程号另外连续观察 120 秒，句柄 393 → 362，USER 60 → 58。无法从共享宿主数据确定所有增长归因或保证完全回落。现在可用 `-CloseWindows 16 -ObserveSeconds 120` 按原进程号复测，空闲阶段无需依赖预览面板。强制重启共享宿主导致旧窗格空白的问题仍在。
+
+## 泄漏回归
+
+用 MSVC 调试堆和 WinDbg 附带的 x64 CDB 分别检查分配和句柄。CDB 仅启动独立测试进程。以下命令在仓库根目录执行。
+
+~~~powershell
+cmake --build build --config Debug --target tests
+ctest --test-dir build -C Debug --output-on-failure
+.\check-leaks.ps1
+.\check-leaks.ps1 -Dll 'C:\Application\FolderPreview\FolderPreview-0.1.0.dll'
+~~~
+
+先预热 12 次，再做阳性对照。调试堆检出 137 字节，CDB 的 !htrace 快照差分检出同一个测试事件句柄，释放两者后开始正式测量。每轮 100 次，每次创建处理程序、触发定时器、等待小目录扫描、绘制、交替调用 Unload 或销毁父窗口。三轮均通过。每轮 CDB 报告 0x3e8 条新跟踪记录，无新增未关闭句柄。调试版和实际安装版各测 300 次，GDI 42 → 42、USER 4 → 4。原始日志保存在 build/Debug/handles-*.log。
+
+Debug 宿主与 Debug DLL 共用调试 CRT，三轮普通块均为 11 → 11、920 → 920 字节。安装版使用静态 Release CRT，其内部堆不在调试 CRT 检查范围。堆差分针对预热后的净变化，不证明首次初始化、所有异常路径或其他堆没有泄漏。以上测试没有附加到共享 prevhost，也没有确定其残余句柄的来源。
