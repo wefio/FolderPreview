@@ -114,15 +114,14 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
                    const Counts& c, const Palette& p,HFONT base,HICON icon) noexcept {
     auto px=[&](int n){return MulDiv(n,dpi,96);};
     int w=MulDiv(width,96,dpi),h=MulDiv(height,96,dpi);
-    auto box=[&](int x,int y,int a,int b,int radius,COLORREF color) {
+    auto box=[&](int x,int y,int a,int b,COLORREF color) {
         SetDCBrushColor(dc,color);
-        if(radius) RoundRect(dc,px(x),px(y),px(a),px(b),px(radius*2),px(radius*2));
-        else Rectangle(dc,px(x),px(y),px(a)+1,px(b)+1);
+        Rectangle(dc,px(x),px(y),px(a)+1,px(b)+1);
     };
     SelectObject(dc,GetStockObject(DC_BRUSH));
     SelectObject(dc,GetStockObject(NULL_PEN));
     SetBkMode(dc,TRANSPARENT);
-    box(0,0,w+1,h+1,0,p.bg);
+    box(0,0,w+1,h+1,p.bg);
     if(w<40 || h<32) return;
     LOGFONTW info{};
     if(base) GetObjectW(base,sizeof(info),&info);
@@ -196,12 +195,12 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
             cumulative+=amount;
             int end=l+int(double(cumulative)/bytes*length+0.5);
             if(end<=left) continue;
-            box(left,y,end,y+height,0,colorFor(j));
+            box(left,y,end,y+height,colorFor(j));
             left=end+(height>=8?2:0);
         }
     };
     if(rows) {
-        box(l,divider,r,divider+1,0,p.line);
+        box(l,divider,r,divider+1,p.line);
         std::array<uint64_t,4> remaining{};
         for(int j=0;j<types.named;++j) remaining[j]=c.types[j].bytes;
         for(int i=0;i<rows;i++) {
@@ -214,16 +213,16 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
             text(end-79,top,end,13,p.ink,value,400,DT_RIGHT);
             if(span>=190) percentage(top,bytes);
             int bar=top+22;
-            box(l,bar,r,bar+5,0,p.track);
+            box(l,bar,r,bar+5,p.track);
             int filled=std::max(2,int(double(bytes)/c.bytes*span+0.5));
             if(types.rows) {
                 segments(bar,5,i<n?c.byType[i]:remaining,bytes,filled);
                 if(i<n) for(int j=0;j<types.named;++j) remaining[j]-=c.byType[i][j];
-            } else box(l,bar,l+filled,bar+5,0,p.bar);
+            } else box(l,bar,l+filled,bar+5,p.bar);
         }
     }
     if(types.rows) {
-        box(l,footer,r,footer+1,0,p.line);
+        box(l,footer,r,footer+1,p.line);
         std::array<uint64_t,4> totals{};
         for(int j=0;j<types.named;++j) totals[j]=c.types[j].bytes;
         segments(footer+12,8,totals,c.bytes,span);
@@ -232,8 +231,8 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
             auto bytes=other?types.rest:c.types[i].bytes;
             auto title=other?s[8]:(c.types[i].name[0]?c.types[i].name:s[25]);
             int top=footer+27+i*types.stride;
-            box(l,top+6,l+8,top+14,4,colorFor(i));
-            text(l+15,top,r-125,13,p.ink,title);
+            box(l,top+8,l+14,top+12,colorFor(i));
+            text(l+21,top,r-125,13,p.ink,title);
             StrFormatByteSizeW(bytes,value,80);
             text(r-122,top,r-43,13,p.ink,value,400,DT_RIGHT);
             percentage(top,bytes);
