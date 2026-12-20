@@ -155,8 +155,8 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         DrawTextW(dc,str,-1,&r,align|DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|DT_END_ELLIPSIS);
         SelectObject(dc,old);
     };
-    wchar_t s[28][64]{},value[80]{},files[64]{},dirs[64]{},status[640]{};
-    for(int i=1;i<=27;i++) LoadStringW(mod,i,s[i],64);
+    wchar_t s[29][64]{},value[80]{},files[64]{},dirs[64]{},status[640]{};
+    for(int i=1;i<=28;i++) LoadStringW(mod,i,s[i],64);
     StrFormatByteSizeW(c.bytes,value,80);
     number(c.files,files);
     number(c.dirs,dirs);
@@ -179,10 +179,10 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         if(icon) DrawIconEx(dc,px(l),px(start+2),icon,px(16),px(16),0,nullptr,DI_NORMAL);
         text(l+offset,start,mid-5,14,p.muted,s[6]);
         text(l,start+20,mid-5,size,p.ink,*name?name:path.c_str(),600);
-        text(mid+4,start,r,14,p.muted,s[5]);
+        text(mid+4,start,r,14,p.muted,c.cached?s[1]:s[5]);
         text(mid+4,start+20,r,size,p.ink,value,600);
     } else {
-        text(l,start,r,13,p.muted,*name?name:path.c_str());
+        text(l,start,r,13,p.muted,c.cached?s[1]:(*name?name:path.c_str()));
         text(l,start+20,r,17,p.ink,value,600);
     }
     if(h>=stats+48) {
@@ -294,6 +294,7 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
     }
     else swprintf_s(status,L"%s  ·  %s%.2f %s",s[c.done?9:1],c.elapsedMs<10?L"< ":L"",
         std::max(0.01,c.elapsedMs/1000.),s[11]);
+    if(c.cached) wcscpy_s(status,s[28]);
     auto accent=c.errors?p.gold:(c.done?p.ok:p.bar);
     text(l,footer+6,l+19,14,accent,c.errors?L"\uE7BA":(c.done?L"\uE73E":L"\uE823"),400,DT_LEFT,true);
     text(l+22,footer+6,r,13,p.muted,status);

@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <chrono>
 using Microsoft::WRL::ComPtr;
 namespace fs=std::filesystem;
 #define CHECK(x) do { if(!(x)) { std::cerr<<"Failed at "<<__LINE__<<" "<<#x<<std::endl; return 1; } } while(false)
@@ -41,6 +42,31 @@ int wmain(int argc,wchar_t** argv) {
     bool called=false;
     scan(dir.wstring(),cancel.get_token(),[&](Counts){called=true;});
     CHECK(!called);
+    RecentScans recent;
+    Counts snapshot;
+    snapshot.done=true;
+    snapshot.elapsedMs=5000;
+    recent.remember(L"boundary",snapshot,1);
+    CHECK(!recent.read(L"boundary",c,2));
+    snapshot.elapsedMs=5001;
+    recent.remember(L"boundary",snapshot,3);
+    CHECK(recent.read(L"boundary",c,4));
+    snapshot.elapsedMs=400;
+    recent.remember(L"boundary",snapshot,5);
+    CHECK(!recent.read(L"boundary",c,6));
+    snapshot.elapsedMs=5001;
+    for(int i=0;i<12;i++) {
+        snapshot.files=i;
+        recent.remember(std::to_wstring(i),snapshot,100+i);
+    }
+    CHECK(!recent.read(L"3",c,120));
+    CHECK(recent.read(L"4",c,120) && c.cached && !c.done && c.files==4);
+    CHECK(!recent.read(L"04",c,120));
+    snapshot.errors=1;
+    recent.remember(L"4",snapshot,121);
+    CHECK(!recent.read(L"4",c,122));
+    CHECK(recent.read(L"11",c,110+RecentScans::lifetime));
+    CHECK(!recent.read(L"11",c,111+RecentScans::lifetime));
     auto mod=LoadLibraryW(argv[1]);
     CHECK(mod);
     auto get=reinterpret_cast<decltype(&DllGetClassObject)>(GetProcAddress(mod,"DllGetClassObject"));
@@ -75,6 +101,26 @@ int wmain(int argc,wchar_t** argv) {
         CHECK(SUCCEEDED(view->Unload()));
         CHECK(!GetWindow(parent,GW_CHILD));
     }
+    // A quick scan must never populate the cache, even on immediate reselection.
+    auto added=dir/L"added.txt";
+    std::ofstream(added)<<"changed";
+    CHECK(SUCCEEDED(init->Initialize(dir.c_str(),STGM_READ)));
+    CHECK(SUCCEEDED(view->SetWindow(parent,&r)));
+    CHECK(SUCCEEDED(view->DoPreview()));
+    auto textWindow=GetWindow(GetWindow(parent,GW_CHILD),GW_CHILD);
+    wchar_t cachedLabel[64]{},content[2048]{};
+    CHECK(LoadStringW(mod,28,cachedLabel,64));
+    GetWindowTextW(textWindow,content,2048);
+    CHECK(!wcsstr(content,cachedLabel) && !wcsstr(content,L".txt"));
+    for(int j=0;j<200 && !wcsstr(content,L".txt");++j) {
+        MSG msg{};
+        while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+        GetWindowTextW(textWindow,content,2048);
+        Sleep(10);
+    }
+    CHECK(!wcsstr(content,cachedLabel) && wcsstr(content,L".txt"));
+    CHECK(SUCCEEDED(view->Unload()));
+    fs::remove(added);
     // A host can retain handlers after a pane closes. Unload must retire UI resources.
     auto retained=[&](bool destroyParent) -> int {
         std::array<ComPtr<IPreviewHandler>,20> handlers;
@@ -131,7 +177,7 @@ int wmain(int argc,wchar_t** argv) {
                 while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
                 wchar_t buf[2048]{};
                 GetWindowTextW(label,buf,2048);
-                CHECK(wcsstr(buf,L"子目录") && wcsstr(buf,L"  2"));
+                CHECK(!wcsstr(buf,cachedLabel) && wcsstr(buf,L"子目录") && wcsstr(buf,L"  2"));
             }
             auto begin=GetTickCount64();
             if(i%10==0) CHECK(DestroyWindow(parent));
@@ -143,6 +189,32 @@ int wmain(int argc,wchar_t** argv) {
         printf("1000 cycles, max close/unload %llu ms (tick clock), GDI %lu -> %lu USER %lu -> %lu\n",
             worst,beforeGdi,GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS),
             beforeUser,GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS));
+        // Measure the first available result separately from completion of the rescan.
+        using Clock=std::chrono::steady_clock;
+        wchar_t complete[64]{};
+        CHECK(LoadStringW(mod,5,complete,64));
+        for(int pass=0;pass<2;pass++) {
+            auto begin=Clock::now();
+            CHECK(SUCCEEDED(init->Initialize(slow.c_str(),STGM_READ)));
+            CHECK(SUCCEEDED(view->SetWindow(parent,&r)));
+            CHECK(SUCCEEDED(view->DoPreview()));
+            auto label=GetWindow(GetWindow(parent,GW_CHILD),GW_CHILD);
+            wchar_t buf[16384]{};
+            GetWindowTextW(label,buf,16384);
+            auto ms=[&](){return std::chrono::duration<double,std::milli>(Clock::now()-begin).count();};
+            auto first=ms();
+            bool hit=wcsstr(buf,cachedLabel)!=nullptr;
+            CHECK(pass || !hit);
+            while(!wcsstr(buf,complete) && ms()<120000) {
+                MSG msg{};
+                while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+                GetWindowTextW(label,buf,16384);
+                Sleep(2);
+            }
+            CHECK(wcsstr(buf,complete) && !wcsstr(buf,cachedLabel));
+            printf("large folder pass=%d initial label %.2f ms, cached=%d refreshed %.2f ms\n",pass,first,int(hit),ms());
+            CHECK(SUCCEEDED(view->Unload()));
+        }
         std::stop_source during;
         int reports=0;
         scan(slow.wstring(),during.get_token(),[&](const Counts& progress){

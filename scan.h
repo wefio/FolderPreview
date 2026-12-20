@@ -1,6 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <stop_token>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <memory>
@@ -64,8 +65,54 @@ struct Counts {
         }
         *std::copy(path.begin(),path.end(),dest)=0;
     }
-    bool done{};
+    bool done{},cached{};
 };
+// Process-local snapshots. No file handles, tasks or COM objects are retained.
+class RecentScans {
+    struct Entry {
+        std::wstring path;
+        ULONGLONG at{};
+        Counts value;
+    };
+    std::mutex lock;
+    std::array<std::unique_ptr<Entry>,8> slots;
+public:
+    static constexpr ULONGLONG threshold=5000, lifetime=15000;
+    bool read(const std::wstring& path,Counts& out,ULONGLONG now=GetTickCount64()) {
+        std::lock_guard guard(lock);
+        for(auto& slot:slots) {
+            if(slot && now>=slot->at && now-slot->at>=lifetime) slot.reset();
+            if(slot && slot->path==path) {
+                out=slot->value;
+                out.done=false;
+                out.cached=true;
+                return true;
+            }
+        }
+        return false;
+    }
+    void remember(const std::wstring& path,const Counts& c,ULONGLONG now=GetTickCount64()) {
+        if(!c.done || c.cached || path.empty() || path.size()>1024) return;
+        std::lock_guard guard(lock);
+        const bool keep=!c.errors && c.elapsedMs>threshold;
+        auto victim=slots.begin();
+        for(auto it=slots.begin();it!=slots.end();++it) {
+            if(*it && (*it)->path==path) {
+                if(!keep) it->reset();
+                victim=it;
+                break;
+            }
+            if(!*it || (*victim && (*it)->at<(*victim)->at)) victim=it;
+        }
+        if(!keep) return;
+        auto entry=std::make_unique<Entry>();
+        entry->path=path;
+        entry->at=now;
+        entry->value=c;
+        *victim=std::move(entry);
+    }
+};
+
 inline std::wstring extended(std::wstring path) {
     if (path.starts_with(LR"(\\?\)")) return path;
     if (path.starts_with(LR"(\\)")) return LR"(\\?\UNC\)" + path.substr(2);

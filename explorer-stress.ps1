@@ -3,6 +3,8 @@ param(
     [ValidateRange(0,1000)][int]$Cycles=10,
     [ValidateRange(0,60000)][int]$DelayMs=25,
     [ValidateRange(1,1000)][int]$CheckEvery=25,
+    [ValidateRange(0,600)][int]$ObserveSeconds=0,
+    [ValidateRange(0,100)][int]$CloseWindows=0,
     [ValidateRange(0,1000)][int]$TabSwitches=0
 )
 $ErrorActionPreference='Stop'
@@ -29,7 +31,7 @@ function Wait-Result($window,$name,$limit=5000) {
             if($panel){
                 $label=$panel.FindFirst([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)
                 $text=$label.Current.Name
-                if($window.Document.SelectedItems().Item(0).Name -eq $name -and $text.StartsWith("$name`n") -and $text.Contains("marker-$name  ") -and $label.Current.BoundingRectangle.Width -gt 0){
+                if($window.Document.SelectedItems().Item(0).Name -eq $name -and $text -notmatch "上次结果|Previous result" -and $text.StartsWith("$name`n") -and $text.Contains("marker-$name  ") -and $label.Current.BoundingRectangle.Width -gt 0){
                     return $timer.ElapsedMilliseconds
                 }
             }
@@ -45,7 +47,13 @@ function Wait-Result($window,$name,$limit=5000) {
 }
 function Show-Stats($window,$step) {
     $id=(Find-Panel $window).Current.ProcessId
-    $p=Get-Process -Id $id
+    if(!$id){throw "Preview panel unavailable for sample $step"}
+    Show-HostStats (Get-Process -Id $id) $step
+}
+function Show-HostStats($p,$step) {
+    $p.Refresh()
+    if($p.HasExited){ "Host exited at $step"; return }
+    $id=$p.Id
     if($p.ProcessName -ne 'prevhost'){throw 'Unexpected preview host'}
     [pscustomobject]@{step=$step;pid=$id;handles=$p.HandleCount;threads=$p.Threads.Count;gdi=[PreviewStats]::GetGuiResources($p.Handle,0);user=[PreviewStats]::GetGuiResources($p.Handle,1);privateKiB=[int]($p.PrivateMemorySize64/1KB);cpuMs=[int]($p.CPU*1000)} | ConvertTo-Json -Compress
 }
@@ -140,9 +148,28 @@ try {
         if(Find-Panel $a){throw "Pane still open at cycle $j"}
         Toggle-Pane $a
         "cycle=$j reopen=$(Wait-Result $a $name)ms"
+        if($j%5 -eq 0){ Show-Stats $a "cycle-$j" }
     }
     Show-Stats $a 'end'
     $null=Wait-Result $b A
+    $observed=Get-Process -Id (Find-Panel $a).Current.ProcessId
+    if($CloseWindows){
+        for($j=1;$j -le $CloseWindows;$j++){
+            $scratch="$base\close-$j"
+            $dir=New-Item -ItemType Directory -Path "$scratch\A\marker-A" -Force
+            [IO.File]::WriteAllText("$dir\test.txt","test")
+            $w=Open-Fixture $scratch
+            $w.Document.SelectItem($w.Document.Folder.ParseName('A'),29)
+            $null=Wait-Result $w A
+            $tabs=$ui::FromHandle([intptr]$w.HWND).FindAll($scope,[System.Windows.Automation.PropertyCondition]::new($ui::ControlTypeProperty,[System.Windows.Automation.ControlType]::TabItem))
+            if($tabs.Count -ne 1 -or $w.Document.Folder.Self.Path -ne $scratch){ throw 'Test window changed' }
+            $w.Quit()
+            $w=$null
+            Start-Sleep -Milliseconds 500
+            Show-HostStats $observed "close-$j"
+        }
+        $null=Wait-Result $a $name
+    }
     if($TabSwitches){
         # Open a separate foreground test window; don't use the background tab's text.
         $front=Open-Fixture "$base\first\A"
@@ -157,11 +184,18 @@ try {
 } finally {
     foreach($w in $windows){
         try {
-            if($w.Document.Folder.Self.Path.StartsWith("$base\")){
+            if($w.HWND -and $w.Document.Folder.Self.Path -and $w.Document.Folder.Self.Path.StartsWith("$base\")){
                 $tabs=$ui::FromHandle([intptr]$w.HWND).FindAll($scope,[System.Windows.Automation.PropertyCondition]::new($ui::ControlTypeProperty,[System.Windows.Automation.ControlType]::TabItem))
                 if($tabs.Count -eq 1){$w.Quit()}
             }
         }catch{Write-Warning $_}
     }
     "Fixtures: $base"
+    if($observed -and $ObserveSeconds){
+        for($t=0;$t -le $ObserveSeconds;$t+=5){
+            if($t){Start-Sleep 5}
+            Show-HostStats $observed "idle-$t"
+            if($observed.HasExited){break}
+        }
+    }
 }

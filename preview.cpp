@@ -14,6 +14,7 @@ static HMODULE module=GetModuleHandleW(nullptr);
 static HMODULE module;
 #endif
 static std::atomic<long> live{};
+static RecentScans recent;
 static constexpr CLSID clsid{0xab360fe3,0x8271,0x4691,{0xab,0x9b,0x6a,0xa5,0xf7,0x27,0xf8,0x9b}};
 BOOL WINAPI DllMain(HINSTANCE h,DWORD reason,LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) module=h;
@@ -49,6 +50,7 @@ static void CALLBACK run(PTP_CALLBACK_INSTANCE instance,void* context) noexcept 
             scan(job.path,stop,[&](const Counts& c){ job.update(c); });
     } catch (...) {
         std::lock_guard guard(job.lock);
+        job.counts={};
         job.counts.record(L".",0,ERROR_GEN_FAILURE);
         job.counts.done=true;
         job.dirty=true;
@@ -110,12 +112,18 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
             std::lock_guard guard(job->lock);
             if(!job->dirty) return;
             job->dirty=false;
+            // Keep the labelled snapshot stable until fresh totals or a read failure arrive.
+            if(shown->cached && !job->counts.done && !job->counts.errors) return;
             *shown=job->counts;
         }
         const auto& c=*shown;
-        if(c.done) KillTimer(panel,1);
+        if(c.done) {
+            KillTimer(panel,1);
+            try { recent.remember(path,c); } catch(...) { /* Optional on memory pressure. */ }
+        }
         wchar_t s[5][64]{},value[80]{},text[600]{},warning[320]{};
         for(int i=0;i<5;++i) LoadStringW(module,i+1,s[i],64);
+        if(c.cached) LoadStringW(module,28,s[0],64);
         StrFormatByteSizeW(c.bytes,value,80);
         ui::notes(module,c,warning);
         swprintf_s(text,L"%s\r\n%s\r\n\r\n%s  %llu\r\n%s  %llu\r\n%s",
@@ -191,6 +199,7 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
                 HRESULT hr;
                 try { hr=start(self->job); } catch(...) { hr=E_OUTOFMEMORY; }
                 if(SUCCEEDED(hr)) return 0;
+                self->job->counts={};
                 self->job->counts.record(L".",0,ERROR_GEN_FAILURE);
                 self->job->counts.done=self->job->dirty=true;
             }
@@ -336,6 +345,7 @@ public:
         try {
             job=std::make_shared<Job>();
             job->path=path;
+            recent.read(path,job->counts);
         } catch(...) { Unload(); return E_OUTOFMEMORY; }
         // Closing the pane before the first tick cancels the scan without queueing work.
         pending=true;
