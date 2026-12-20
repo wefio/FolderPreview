@@ -1,0 +1,65 @@
+Initial first 4446 ms
+Initial second 832 ms
+{"step":0,"pid":60300,"handles":251,"threads":13,"gdi":53,"user":27,"privateKiB":5356,"cpuMs":125}
+step=25 settle=472ms
+step=50 settle=65ms
+step=75 settle=54ms
+step=100 settle=468ms
+{"step":100,"pid":60300,"handles":254,"threads":13,"gdi":53,"user":27,"privateKiB":5420,"cpuMs":203}
+step=125 settle=52ms
+step=150 settle=371ms
+step=175 settle=59ms
+step=200 settle=368ms
+{"step":200,"pid":60300,"handles":254,"threads":13,"gdi":53,"user":27,"privateKiB":5420,"cpuMs":250}
+step=225 settle=52ms
+step=250 settle=455ms
+step=275 settle=54ms
+step=300 settle=468ms
+{"step":300,"pid":60300,"handles":254,"threads":13,"gdi":53,"user":27,"privateKiB":5416,"cpuMs":281}
+step=325 settle=56ms
+step=350 settle=458ms
+step=375 settle=80ms
+step=400 settle=448ms
+{"step":400,"pid":60300,"handles":254,"threads":13,"gdi":53,"user":27,"privateKiB":5416,"cpuMs":391}
+step=425 settle=52ms
+step=450 settle=440ms
+step=475 settle=51ms
+step=500 settle=453ms
+{"step":500,"pid":60300,"handles":254,"threads":13,"gdi":53,"user":27,"privateKiB":5412,"cpuMs":438}
+step=525 settle=52ms
+step=550 settle=461ms
+step=575 settle=59ms
+step=600 settle=489ms
+{"step":600,"pid":60300,"handles":254,"threads":13,"gdi":53,"user":27,"privateKiB":5420,"cpuMs":453}
+step=625 settle=93ms
+step=650 settle=464ms
+step=675 settle=54ms
+step=700 settle=480ms
+{"step":700,"pid":60300,"handles":254,"threads":13,"gdi":53,"user":27,"privateKiB":5428,"cpuMs":469}
+step=725 settle=54ms
+step=750 settle=486ms
+step=775 settle=59ms
+step=800 settle=412ms
+{"step":800,"pid":60300,"handles":254,"threads":13,"gdi":53,"user":27,"privateKiB":5456,"cpuMs":547}
+step=825 settle=59ms
+step=850 settle=455ms
+step=875 settle=56ms
+step=900 settle=473ms
+{"step":900,"pid":60300,"handles":254,"threads":13,"gdi":53,"user":27,"privateKiB":5456,"cpuMs":625}
+step=925 settle=54ms
+step=950 settle=444ms
+step=975 settle=54ms
+step=1000 settle=461ms
+{"step":1000,"pid":60300,"handles":254,"threads":13,"gdi":53,"user":27,"privateKiB":5456,"cpuMs":719}
+cycle=1 reopen=197ms
+cycle=2 reopen=197ms
+cycle=3 reopen=200ms
+cycle=4 reopen=170ms
+cycle=5 reopen=189ms
+cycle=6 reopen=197ms
+cycle=7 reopen=183ms
+cycle=8 reopen=184ms
+cycle=9 reopen=172ms
+cycle=10 reopen=183ms
+{"step":"end","pid":60300,"handles":253,"threads":10,"gdi":53,"user":27,"privateKiB":5368,"cpuMs":844}
+Verified 30 foreground tab switches

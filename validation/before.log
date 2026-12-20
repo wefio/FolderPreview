@@ -1,0 +1,64 @@
+Initial first 1311 ms
+Initial second 947 ms
+{"step":0,"pid":14916,"handles":325,"threads":15,"gdi":78,"user":47,"privateKiB":6408,"cpuMs":1859}
+step=25 settle=57ms
+step=50 settle=99ms
+step=75 settle=499ms
+step=100 settle=50ms
+{"step":100,"pid":14916,"handles":328,"threads":15,"gdi":79,"user":46,"privateKiB":6412,"cpuMs":2016}
+step=125 settle=418ms
+step=150 settle=53ms
+step=175 settle=495ms
+step=200 settle=53ms
+{"step":200,"pid":14916,"handles":328,"threads":15,"gdi":79,"user":46,"privateKiB":6544,"cpuMs":2078}
+step=225 settle=433ms
+step=250 settle=53ms
+step=275 settle=392ms
+step=300 settle=33ms
+{"step":300,"pid":14916,"handles":328,"threads":15,"gdi":79,"user":47,"privateKiB":6544,"cpuMs":2156}
+step=325 settle=409ms
+step=350 settle=47ms
+step=375 settle=406ms
+step=400 settle=55ms
+{"step":400,"pid":14916,"handles":328,"threads":15,"gdi":79,"user":47,"privateKiB":6544,"cpuMs":2172}
+step=425 settle=49ms
+step=450 settle=442ms
+step=475 settle=49ms
+step=500 settle=428ms
+{"step":500,"pid":14916,"handles":328,"threads":15,"gdi":79,"user":47,"privateKiB":6544,"cpuMs":2203}
+step=525 settle=37ms
+step=550 settle=379ms
+step=575 settle=48ms
+step=600 settle=387ms
+{"step":600,"pid":14916,"handles":328,"threads":15,"gdi":79,"user":47,"privateKiB":6544,"cpuMs":2266}
+step=625 settle=49ms
+step=650 settle=432ms
+step=675 settle=60ms
+step=700 settle=396ms
+{"step":700,"pid":14916,"handles":328,"threads":15,"gdi":79,"user":47,"privateKiB":6544,"cpuMs":2312}
+step=725 settle=53ms
+step=750 settle=439ms
+step=775 settle=52ms
+step=800 settle=437ms
+{"step":800,"pid":14916,"handles":328,"threads":15,"gdi":79,"user":47,"privateKiB":6612,"cpuMs":2406}
+step=825 settle=47ms
+step=850 settle=453ms
+step=875 settle=51ms
+step=900 settle=441ms
+{"step":900,"pid":14916,"handles":327,"threads":15,"gdi":79,"user":47,"privateKiB":6612,"cpuMs":2406}
+step=925 settle=49ms
+step=950 settle=361ms
+step=975 settle=55ms
+step=1000 settle=468ms
+{"step":1000,"pid":14916,"handles":327,"threads":15,"gdi":79,"user":47,"privateKiB":6612,"cpuMs":2531}
+cycle=1 reopen=204ms
+cycle=2 reopen=201ms
+cycle=3 reopen=200ms
+cycle=4 reopen=221ms
+cycle=5 reopen=208ms
+cycle=6 reopen=188ms
+cycle=7 reopen=204ms
+cycle=8 reopen=190ms
+cycle=9 reopen=190ms
+cycle=10 reopen=203ms
+{"step":"end","pid":14916,"handles":327,"threads":14,"gdi":79,"user":47,"privateKiB":6580,"cpuMs":2719}

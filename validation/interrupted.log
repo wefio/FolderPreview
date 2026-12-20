@@ -1,0 +1,7 @@
+Initial first 587 ms
+Initial second 524 ms
+{"step":0,"pid":7152,"handles":257,"threads":14,"gdi":53,"user":27,"privateKiB":5492,"cpuMs":94}
+step=25 settle=256ms
+step=50 settle=33ms
+step=75 settle=422ms
+Preview missing or stale after 5000 ms (A), hwnd 10162380

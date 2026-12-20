@@ -9,7 +9,7 @@ namespace fs=std::filesystem;
 #define CHECK(x) do { if(!(x)) { std::cerr<<"Failed at "<<__LINE__<<" "<<#x<<std::endl; return 1; } } while(false)
 
 int wmain(int argc,wchar_t** argv) {
-    CHECK(argc==2);
+    CHECK(argc>=2);
     CHECK(SUCCEEDED(CoInitialize(nullptr)));
     auto dir=fs::temp_directory_path() / (L"FolderPreview-"+std::to_wstring(GetCurrentProcessId()));
     CHECK(fs::create_directory(dir));
@@ -74,6 +74,84 @@ int wmain(int argc,wchar_t** argv) {
         }
         CHECK(SUCCEEDED(view->Unload()));
         CHECK(!GetWindow(parent,GW_CHILD));
+    }
+    // A host can retain handlers after a pane closes. Unload must retire UI resources.
+    auto retained=[&](bool destroyParent) -> int {
+        std::array<ComPtr<IPreviewHandler>,20> handlers;
+        const auto gdi=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+        const auto user=GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS);
+        for(auto& handler:handlers) {
+            CHECK(SUCCEEDED(factory->CreateInstance(nullptr,IID_PPV_ARGS(&handler))));
+            ComPtr<IInitializeWithFile> file;
+            CHECK(SUCCEEDED(handler.As(&file)));
+            CHECK(SUCCEEDED(file->Initialize(dir.c_str(),STGM_READ)));
+            CHECK(SUCCEEDED(handler->SetWindow(parent,&r)));
+            CHECK(SUCCEEDED(handler->DoPreview()));
+            if(destroyParent) {
+                CHECK(DestroyWindow(parent));
+                parent=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,400,400,nullptr,nullptr,nullptr,nullptr);
+                CHECK(parent);
+            } else CHECK(SUCCEEDED(handler->Unload()));
+        }
+        const auto gdiAfter=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+        const auto userAfter=GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS);
+        printf("20 retained handlers (%s): GDI %lu -> %lu USER %lu -> %lu\n",
+               destroyParent?"parent destroyed":"unloaded",gdi,gdiAfter,user,userAfter);
+        CHECK(gdiAfter<=gdi+1 && userAfter<=user+1);
+        return 0;
+    };
+    const int unloadResult=retained(false);
+    const int closeResult=retained(true);
+    CHECK(unloadResult==0 && closeResult==0);
+    if(argc>=3) {
+        auto slow=fs::absolute(argv[2]);
+        CHECK(fs::is_directory(slow));
+        DWORD beforeGdi=GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
+        DWORD beforeUser=GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS);
+        ULONGLONG worst=0;
+        for(int i=0;i<1000;i++) {
+            const auto& target=i%2?dir:slow;
+            CHECK(SUCCEEDED(init->Initialize(target.c_str(),STGM_READ)));
+            RECT initial{};
+            CHECK(SUCCEEDED(view->SetWindow(parent,&initial)));
+            CHECK(SUCCEEDED(view->DoPreview()));
+            CHECK(SUCCEEDED(view->SetRect(&r)));
+            auto panel=GetWindow(parent,GW_CHILD);
+            auto label=GetWindow(panel,GW_CHILD);
+            RECT bounds{};
+            CHECK(label && GetClientRect(label,&bounds) && bounds.right==320 && bounds.bottom==300);
+            if(i%100==0) Sleep(150);
+            if(i%100==1) {
+                Sleep(150);
+                MSG msg{};
+                while(PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) DispatchMessageW(&msg);
+                wchar_t buf[2048]{};
+                GetWindowTextW(label,buf,2048);
+                CHECK(wcsstr(buf,L"子目录") && wcsstr(buf,L"  2"));
+            }
+            auto begin=GetTickCount64();
+            if(i%10==0) CHECK(DestroyWindow(parent));
+            CHECK(SUCCEEDED(view->Unload()));
+            worst=std::max(worst,GetTickCount64()-begin);
+            if(i%10==0) parent=CreateWindowW(L"STATIC",L"",WS_POPUP,0,0,400,400,nullptr,nullptr,nullptr,nullptr);
+            CHECK(parent && !GetWindow(parent,GW_CHILD));
+        }
+        printf("1000 cycles, max close/unload %llu ms (tick clock), GDI %lu -> %lu USER %lu -> %lu\n",
+            worst,beforeGdi,GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS),
+            beforeUser,GetGuiResources(GetCurrentProcess(),GR_USEROBJECTS));
+        std::stop_source during;
+        int reports=0;
+        scan(slow.wstring(),during.get_token(),[&](const Counts& progress){
+            ++reports;
+            if(!progress.done) during.request_stop();
+        });
+        CHECK(during.stop_requested() && reports==1);
+        for(int i=3;i<argc;++i) {
+            scan(argv[i],{},[&](const Counts& v){ c=v; });
+            CHECK(c.done);
+            printf("case %d: files=%llu dirs=%llu links=%llu other=%llu errors=%llu firstError=%lu tag=%08lX\n",
+                i-2,c.files,c.dirs,c.links,c.otherReparse,c.errors,c.excluded[0].error,c.excluded[0].tag);
+        }
     }
     DestroyWindow(parent);
     fs::create_directories(dir/L"deep"/L"level");

@@ -78,6 +78,8 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
     std::atomic<ULONG> refs{1};
     HWND parent{}, panel{}, label{};
     RECT rect{};
+    LOGFONTW requestedFont{};
+    bool customFont{};
     HFONT font{};
     HICON icon{};
     COLORREF bg=GetSysColor(COLOR_WINDOW),fg=GetSysColor(COLOR_WINDOWTEXT);
@@ -85,15 +87,25 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
     ComPtr<IUnknown> site;
     std::wstring path;
     Task job;
-    Counts shown{};
+    std::unique_ptr<Counts> shown;
     ui::Palette colors{};
 
+    // Explorer can retain the COM object after destroying the preview window.
+    // Release per-pane state on either teardown path, keeping only host preferences.
+    void releasePane() noexcept {
+        if(job) job->cancel.request_stop();
+        job.reset();
+        shown.reset();
+        if(icon) { DestroyIcon(icon); icon=nullptr; }
+        if(brush) { DeleteObject(brush); brush=nullptr; }
+        if(font) { DeleteObject(font); font=nullptr; }
+    }
     void refresh() noexcept {
         {
             std::lock_guard guard(job->lock);
-            shown=job->counts;
+            *shown=job->counts;
         }
-        const auto& c=shown;
+        const auto& c=*shown;
         if(c.done) KillTimer(panel,1);
         wchar_t s[5][64]{},value[80]{},text[600]{},warning[320]{};
         for(int i=0;i<5;++i) LoadStringW(module,i+1,s[i],64);
@@ -142,8 +154,9 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
             if(self->label) InvalidateRect(self->label,nullptr,FALSE);
             return 0;
         case WM_DRAWITEM:
+            if(!self->shown) return FALSE;
             ui::paint(*reinterpret_cast<DRAWITEMSTRUCT*>(lp),module,self->path,
-                      self->shown,self->colors,self->font,self->icon);
+                      *self->shown,self->colors,self->font,self->icon);
             return TRUE;
         case WM_SIZE:
             if(self->label) MoveWindow(self->label,0,0,LOWORD(lp),HIWORD(lp),TRUE);
@@ -159,15 +172,16 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
             return TRUE;
         }
         case WM_NCDESTROY:
-            if(self->job) self->job->cancel.request_stop();
             self->panel=self->label=nullptr;
+            self->releasePane();
+            SetWindowLongPtrW(h,GWLP_USERDATA,0);
             break;
         }
         return DefWindowProcW(h,msg,wp,lp);
     }
 public:
     Preview(){ ++live; }
-    ~Preview(){ Unload(); if(icon) DestroyIcon(icon); DeleteObject(brush); DeleteObject(font); --live; }
+    ~Preview(){ Unload(); --live; }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {
         static const QITAB table[]={
             QITABENT(Preview,IPreviewHandler),QITABENT(Preview,IInitializeWithItem),
@@ -206,6 +220,7 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE SetBackgroundColor(COLORREF c) override {
+        if(!panel) { bg=c; return S_OK; }
         HBRUSH b=CreateSolidBrush(c);
         if(!b) return E_OUTOFMEMORY;
         DeleteObject(brush);
@@ -221,6 +236,9 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetFont(const LOGFONTW* f) override {
         if(!f) return E_POINTER;
+        requestedFont=*f;
+        customFont=true;
+        if(!panel) return S_OK;
         HFONT replacement=CreateFontIndirectW(f);
         if(!replacement) return E_OUTOFMEMORY;
         if(label) SendMessageW(label,WM_SETFONT,(WPARAM)replacement,TRUE);
@@ -237,26 +255,33 @@ public:
         wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         if(!RegisterClassW(&wc) && GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)
             return HRESULT_FROM_WIN32(GetLastError());
+        shown.reset(new(std::nothrow) Counts{});
+        if(!shown) return E_OUTOFMEMORY;
         colors=ui::palette();
         if(!icon) {
             SHSTOCKICONINFO stock{sizeof(stock)};
             if(SUCCEEDED(SHGetStockIconInfo(SIID_FOLDER,SHGSI_ICON|SHGSI_LARGEICON,&stock)))
                 icon=stock.hIcon;
         }
-        shown={};
-        if(!brush) SetBackgroundColor(bg);
+        brush=CreateSolidBrush(bg);
+        if(!brush) { releasePane(); return E_OUTOFMEMORY; }
         panel=CreateWindowExW(0,wc.lpszClassName,L"",WS_CHILD|WS_CLIPCHILDREN,
                               0,0,0,0,parent,nullptr,module,this);
-        if(!panel) return HRESULT_FROM_WIN32(GetLastError());
+        if(!panel) {
+            auto error=GetLastError();
+            releasePane();
+            return HRESULT_FROM_WIN32(error);
+        }
         label=CreateWindowExW(0,L"STATIC",L"",WS_CHILD|WS_VISIBLE|SS_OWNERDRAW|SS_NOPREFIX,
                               0,0,0,0,panel,nullptr,module,nullptr);
         if(!label) { Unload(); return E_FAIL; }
-        if(!font) {
-            LOGFONTW f{};
+        LOGFONTW f=requestedFont;
+        if(!customFont) {
             f.lfHeight=-MulDiv(12,GetDpiForWindow(panel),72);
             wcscpy_s(f.lfFaceName,L"Segoe UI");
-            SetFont(&f);
         }
+        font=CreateFontIndirectW(&f);
+        if(!font) { Unload(); return E_OUTOFMEMORY; }
         SendMessageW(label,WM_SETFONT,(WPARAM)font,TRUE);
         SetRect(&rect);
         HRESULT hr;
@@ -275,9 +300,8 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Unload() override {
-        if(job) job->cancel.request_stop();
         if(panel) DestroyWindow(panel);
-        job.reset();
+        releasePane();
         path.clear();
         return S_OK;
     }
