@@ -112,8 +112,8 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
             std::lock_guard guard(job->lock);
             if(!job->dirty) return;
             job->dirty=false;
-            // Keep the labelled snapshot stable until fresh totals or a read failure arrive.
-            if(shown->cached && !job->counts.done && !job->counts.errors) return;
+            // Keep the labelled snapshot stable until completion or root failure.
+            if(shown->cached && !job->counts.done && !job->counts.rootFailed) return;
             *shown=job->counts;
         }
         const auto& c=*shown;

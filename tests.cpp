@@ -62,16 +62,16 @@ int wmain(int argc,wchar_t** argv) {
     RecentScans recent;
     Counts snapshot;
     snapshot.done=true;
-    snapshot.elapsedMs=5000;
+    snapshot.elapsedMs=2000;
     recent.remember(L"boundary",snapshot,1);
     CHECK(!recent.read(L"boundary",c,2));
-    snapshot.elapsedMs=5001;
+    snapshot.elapsedMs=2001;
     recent.remember(L"boundary",snapshot,3);
     CHECK(recent.read(L"boundary",c,4));
     snapshot.elapsedMs=400;
     recent.remember(L"boundary",snapshot,5);
     CHECK(!recent.read(L"boundary",c,6));
-    snapshot.elapsedMs=5001;
+    snapshot.elapsedMs=2001;
     for(int i=0;i<12;i++) {
         snapshot.files=i;
         recent.remember(std::to_wstring(i),snapshot,100+i);
@@ -79,7 +79,12 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(!recent.read(L"3",c,120));
     CHECK(recent.read(L"4",c,120) && c.cached && !c.done && c.files==4);
     CHECK(!recent.read(L"04",c,120));
-    snapshot.errors=1;
+    snapshot.record(L"child",0,ERROR_ACCESS_DENIED);
+    recent.remember(L"partial",snapshot,121);
+    CHECK(recent.read(L"partial",c,122) && c.cached && c.errors==1 && c.files==11);
+    snapshot.record(L".",0,ERROR_ACCESS_DENIED);
+    recent.remember(L"partial",snapshot,123);
+    CHECK(!recent.read(L"partial",c,124));
     recent.remember(L"4",snapshot,121);
     CHECK(!recent.read(L"4",c,122));
     CHECK(recent.read(L"11",c,110+RecentScans::lifetime));

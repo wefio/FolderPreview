@@ -299,7 +299,12 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         swprintf_s(status,L"%s  ·  %s",s[reasonId(first)],leaf);
     }
     else wcscpy_s(status,s[c.done?9:1]);
-    if(c.cached) wcscpy_s(status,s[28]);
+    if(c.cached) {
+        if(c.skipped()) {
+            swprintf_s(detail,s[23],c.skipped());
+            swprintf_s(status,L"%s  ·  %s",s[28],detail);
+        } else wcscpy_s(status,s[28]);
+    }
     auto accent=c.errors?p.gold:(c.done?p.ok:p.bar);
     text(l,footer+6,l+19,14,accent,c.errors?L"\uE7BA":(c.done?L"\uE73E":L"\uE823"),400,DT_LEFT,true);
     wchar_t elapsed[64]{};

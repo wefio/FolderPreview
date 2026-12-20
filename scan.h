@@ -45,7 +45,10 @@ struct Counts {
     size_t shown{};
     uint64_t skipped() const { return errors+links+otherReparse; }
     void record(std::wstring_view path,DWORD tag,DWORD error) {
-        if(error) ++errors;
+        if(error) {
+            ++errors;
+            if(path==L".") rootFailed=true;
+        }
         else if(tag==IO_REPARSE_TAG_MOUNT_POINT || tag==IO_REPARSE_TAG_SYMLINK) ++links;
         else ++otherReparse;
         // Keep read failures first, evicting a link when necessary.
@@ -66,7 +69,7 @@ struct Counts {
         }
         *std::copy(path.begin(),path.end(),dest)=0;
     }
-    bool done{},cached{};
+    bool done{},cached{},rootFailed{};
 };
 // Process-local snapshots. No file handles, tasks or COM objects are retained.
 class RecentScans {
@@ -78,7 +81,7 @@ class RecentScans {
     std::mutex lock;
     std::array<std::unique_ptr<Entry>,8> slots;
 public:
-    static constexpr ULONGLONG threshold=5000, lifetime=15000;
+    static constexpr ULONGLONG threshold=2000, lifetime=15000;
     bool read(const std::wstring& path,Counts& out,ULONGLONG now=GetTickCount64()) {
         std::lock_guard guard(lock);
         for(auto& slot:slots) {
@@ -95,7 +98,7 @@ public:
     void remember(const std::wstring& path,const Counts& c,ULONGLONG now=GetTickCount64()) {
         if(!c.done || c.cached || path.empty() || path.size()>1024) return;
         std::lock_guard guard(lock);
-        const bool keep=!c.errors && c.elapsedMs>threshold;
+        const bool keep=!c.rootFailed && (!c.errors || c.files) && c.elapsedMs>threshold;
         auto victim=slots.begin();
         for(auto it=slots.begin();it!=slots.end();++it) {
             if(*it && (*it)->path==path) {
