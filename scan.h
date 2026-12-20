@@ -23,10 +23,12 @@ struct Exclusion {
 struct Counts {
     std::array<Share,32> largest{};
     struct Type : Share { uint64_t files{}; };
-    std::array<Type,4> types{};
+    static constexpr int typeLimit=8;
+    using Breakdown=std::array<uint64_t,typeLimit>;
+    std::array<Type,typeLimit> types{};
     uint64_t emptyDirs{};
     uint64_t elapsedMs{}, direct{};
-    std::array<std::array<uint64_t,4>,32> byType{};
+    std::array<Breakdown,32> byType{};
     size_t include(const Share& entry) {
         if (!entry.bytes || entry.bytes<largest.back().bytes) return largest.size();
         for(size_t i=0;i<largest.size();++i) {
@@ -123,14 +125,14 @@ inline std::wstring extended(std::wstring path) {
     return LR"(\\?\)" + path;
 }
 
-// Only the four leaders travel with progress updates. Map entries stay on the scan thread.
+// Only the leading types travel with progress updates. Map entries stay on the scan thread.
 struct Extensions {
     struct Stats { uint64_t bytes{},files{}; };
     using Table=std::unordered_map<std::wstring,Stats>;
     using Entry=Table::value_type;
     Table totals;
     // Rehashing does not invalidate entry pointers. Avoid copying names in the hot loop.
-    std::array<const Entry*,4> leaders{};
+    std::array<const Entry*,Counts::typeLimit> leaders{};
     std::wstring key;
     const Entry* add(std::wstring_view name,uint64_t bytes) {
         auto dot=name.rfind(L'.');
@@ -171,7 +173,7 @@ void scan(std::wstring root, std::stop_token stop, Publish publish) {
     Counts total;
     Extensions extensions;
     // Keep full extension totals only for retained subtrees and the current one.
-    // The global top four may change after any subtree finishes.
+    // The global ranking may change after any subtree finishes.
     using Histogram=std::unordered_map<const Extensions::Entry*,uint64_t>;
     std::array<Histogram,32> retained;
     Histogram current;

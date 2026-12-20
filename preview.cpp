@@ -128,7 +128,7 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
         ui::notes(module,c,warning);
         swprintf_s(text,L"%s\r\n%s\r\n\r\n%s  %llu\r\n%s  %llu\r\n%s",
                    c.done?s[4]:s[0],value,s[1],c.files,s[2],c.dirs,warning);
-        wchar_t accessible[16384]{};
+        wchar_t accessible[16384+320*Counts::typeLimit]{};
         _snwprintf_s(accessible,_TRUNCATE,L"%s\n%s",PathFindFileNameW(path.c_str()),text);
         wchar_t elapsed[64]{},unit[64]{};
         LoadStringW(module,11,unit,64);
@@ -200,6 +200,17 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
         }
         if(self) switch(msg) {
         case WM_TIMER:
+            if(wp==2) {
+                // Explorer does not always forward top-level color broadcasts to children.
+                if(self->label && IsWindowVisible(h)) {
+                    auto current=ui::palette();
+                    if(current!=self->colors) {
+                        self->colors=current;
+                        InvalidateRect(self->label,nullptr,FALSE);
+                    }
+                }
+                return 0;
+            }
             if(wp!=1 || !self->job) return 0;
             if(self->pending) {
                 self->pending=false;
@@ -212,6 +223,9 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
             }
             self->refresh();
             return 0;
+        case WM_DPICHANGED:
+        case WM_DPICHANGED_AFTERPARENT:
+        case WM_DWMCOLORIZATIONCOLORCHANGED:
         case WM_SETTINGCHANGE:
         case WM_THEMECHANGED:
         case WM_SYSCOLORCHANGE:
@@ -361,6 +375,7 @@ public:
             return E_FAIL;
         }
         refresh();
+        SetCoalescableTimer(panel,2,3000,nullptr,500);
         ShowWindow(panel,SW_SHOWNOACTIVATE);
         RedrawWindow(panel,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
         return S_OK;

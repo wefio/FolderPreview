@@ -7,6 +7,7 @@
 namespace ui {
 struct Palette {
     COLORREF bg,line,ink,muted,gold,bar,track,ok;
+    bool operator==(const Palette&) const = default;
 };
 inline Palette palette() {
     HIGHCONTRASTW hc{sizeof(hc)};
@@ -20,19 +21,55 @@ inline Palette palette() {
     DWORD color{};
     BOOL opaque{};
     COLORREF accent=light?RGB(0,103,192):RGB(96,205,255);
-    if(SUCCEEDED(DwmGetColorizationColor(&color,&opaque))) {
-        auto channel=[&](int shift) {
-            int v=(color>>shift)&255;
-            return light?v*4/5:(v*2+255)/3;
-        };
-        COLORREF candidate=RGB(channel(16),channel(8),channel(0));
-        int brightness=(GetRValue(candidate)*3+GetGValue(candidate)*6+GetBValue(candidate))/10;
-        if(light ? brightness<=135 : brightness>=155) accent=candidate;
+    // DWM frame colorization can be muted by transparency. Prefer the user's accent.
+    size=sizeof(color);
+    bool hasAccent=RegGetValueW(HKEY_CURRENT_USER,LR"(Software\Microsoft\Windows\DWM)",
+        L"AccentColor",RRF_RT_REG_DWORD,nullptr,&color,&size)==ERROR_SUCCESS;
+    if(hasAccent || SUCCEEDED(DwmGetColorizationColor(&color,&opaque))) {
+        int red=hasAccent?GetRValue(color):GetBValue(color),green=GetGValue(color);
+        int blue=hasAccent?GetBValue(color):GetRValue(color);
+        // Preserve hue and only adjust accents that would disappear on the background.
+        auto brightness=[&]{return (red*3+green*6+blue)/10;};
+        while(light?brightness()>145:brightness()<150) {
+            auto adjust=[light](int v){ return light?v*4/5:(v*4+255)/5; };
+            red=adjust(red);
+            green=adjust(green);
+            blue=adjust(blue);
+        }
+        accent=RGB(red,green,blue);
     }
     if(!light) return {RGB(25,25,25),RGB(55,55,55),RGB(248,248,248),
         RGB(185,185,185),RGB(241,187,78),accent,RGB(61,61,61),RGB(108,203,152)};
     return {RGB(255,255,255),RGB(226,226,226),RGB(26,26,26),
         RGB(94,94,94),RGB(157,93,0),accent,RGB(227,227,227),RGB(15,120,61)};
+}
+inline auto typeColors(const Palette& p) {
+    std::array<COLORREF,Counts::typeLimit+1> result{};
+    if(p.line==p.ink) {
+        result.fill(p.ink);
+        return result;
+    }
+    const bool dark=GetRValue(p.bg)<128;
+    const COLORREF candidates[]={
+        dark?RGB(82,177,155):RGB(18,135,114),dark?RGB(220,169,78):RGB(174,114,20),
+        dark?RGB(166,144,207):RGB(129,95,179),dark?RGB(225,126,133):RGB(184,62,81),
+        dark?RGB(141,190,94):RGB(92,132,34),dark?RGB(215,134,193):RGB(169,68,142),
+        dark?RGB(231,143,87):RGB(184,81,24),dark?RGB(111,157,223):RGB(53,112,183),
+        dark?RGB(85,198,209):RGB(0,132,156),dark?RGB(197,193,113):RGB(125,121,12)};
+    result[0]=p.bar;
+    result.back()=dark?RGB(143,149,159):RGB(112,119,131);
+    auto distance=[](COLORREF a,COLORREF b) {
+        int r=GetRValue(a)-GetRValue(b),g=GetGValue(a)-GetGValue(b),bDiff=GetBValue(a)-GetBValue(b);
+        return r*r+g*g+bDiff*bDiff;
+    };
+    if(distance(p.bar,result.back())<2500) result.back()=dark?RGB(211,213,218):RGB(55,58,64);
+    size_t next=1;
+    for(auto color:candidates) {
+        if(distance(color,p.bar)<2500) continue;
+        result[next++]=color;
+        if(next==Counts::typeLimit) break;
+    }
+    return result;
 }
 inline void scanTime(const Counts& c,const wchar_t* unit,wchar_t (&out)[64]) {
     out[0]=0;
@@ -104,7 +141,7 @@ inline Chart chartLayout(const Counts& c,int available) {
 }
 inline Chart typeLayout(const Counts& c,int room) {
     constexpr int stride=24;
-    int capacity=std::min(5,(room-36)/stride);
+    int capacity=std::min(Counts::typeLimit+1,(room-36)/stride);
     if(capacity<1 || !c.types[0].files) return {};
     int n=0;
     auto rest=c.bytes,files=c.files;
@@ -116,6 +153,19 @@ inline Chart typeLayout(const Counts& c,int room) {
     }
     if(!n) return {};
     return {n,n+int(files!=0),stride,rest};
+}
+inline Chart visibleTypes(const Counts& c,int room) {
+    // Start with two directory rows and up to five legend rows, then alternate.
+    int dirs=chartLayout(c,2000).rows;
+    int budget=room-int(c.shown)*26;
+    int limit=budget-std::min(2,dirs)*34;
+    if(limit>156) {
+        int rows=5;
+        while(rows<Counts::typeLimit+1 &&
+              36+(rows+1)*24+std::min(dirs,rows-1)*34<=budget) ++rows;
+        limit=36+rows*24;
+    }
+    return typeLayout(c,limit);
 }
 // Keep fonts local to one paint so a host theme/DPI change cannot leave stale handles.
 struct PaintFonts {
@@ -169,12 +219,12 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
     int l=std::max(w<270?12:20,(w-560)/2),r=w-l,span=r-l;
     const bool showTypes=span>=190 && c.types[0].files;
     const int mid=l+span/2;
-    int start=h<420?8:14;
-    int stats=start+(h<420?52:61);
+    int extra=std::clamp((h-380)/4,0,15);
+    int start=8+extra*2/5;
+    int stats=60+extra;
     int divider=stats+57;
     int room=span>=128?h-divider-58:0;
-    int reserve=std::min(2,chartLayout(c,room).rows)*34+int(c.shown)*26;
-    auto types=typeLayout(c,showTypes?room-reserve:0);
+    auto types=showTypes?visibleTypes(c,room):Chart{};
     int typeHeight=types.rows?36+types.rows*types.stride:0;
     const auto [n,rows,stride,rest]=chartLayout(c,room-typeHeight);
     int footer=divider+(rows?19+stride*rows:0);
@@ -202,11 +252,8 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
         text(l,stats+20,mid-3,size,p.ink,files,600);
         text(mid+4,stats+20,r,size,p.ink,dirs,600);
     }
-    const bool dark=GetRValue(p.bg)<128;
-    COLORREF colors[]={dark?RGB(114,159,218):RGB(53,112,183),
-        dark?RGB(82,177,155):RGB(18,135,114),dark?RGB(220,169,78):RGB(189,122,23),
-        dark?RGB(166,144,207):RGB(129,95,179),RGB(143,149,159)};
-    auto colorFor=[&](int j){return p.line==p.ink?p.ink:colors[j<types.named?j:4];};
+    const auto colors=typeColors(p);
+    auto colorFor=[&](int j){return j<types.named?colors[j]:colors.back();};
     auto percentage=[&](int top,uint64_t bytes) {
         if(!c.bytes) return;
         double percent=100.*bytes/c.bytes;
@@ -231,7 +278,7 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
     };
     if(rows) {
         box(l,divider,r,divider+1,p.line);
-        std::array<uint64_t,4> remaining{};
+        Counts::Breakdown remaining{};
         for(int j=0;j<types.named;++j) remaining[j]=c.types[j].bytes;
         for(int i=0;i<rows;i++) {
             auto bytes=i<n?c.largest[i].bytes:rest;
@@ -253,7 +300,7 @@ inline void render(HDC dc,int width,int height,int dpi,HMODULE mod,const std::ws
     }
     if(types.rows) {
         box(l,footer,r,footer+1,p.line);
-        std::array<uint64_t,4> totals{};
+        Counts::Breakdown totals{};
         for(int j=0;j<types.named;++j) totals[j]=c.types[j].bytes;
         if(c.bytes) segments(footer+12,8,totals,c.bytes,span);
         auto otherFiles=c.files;

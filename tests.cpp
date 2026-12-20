@@ -401,6 +401,83 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(c.types[0].files==1 && ui::typeLayout(c,100).rows==1);
     scan((empty/L"leaf").wstring(),{},[&](Counts v){c=v;});
     CHECK(!c.emptyDirs && !c.files && !c.dirs);
+    auto matrix=dir/L"matrix";
+    for(int i=1;i<=10;++i) {
+        auto branch=matrix/(L"folder-"+std::to_wstring(i));
+        fs::create_directories(branch);
+        std::ofstream(branch/(L"data.ext"+std::to_wstring(i)))<<std::string(100*i,'x');
+    }
+    scan(matrix.wstring(),{},[&](const Counts& v){ c=v; });
+    for(int i=0;i<8;++i) {
+        CHECK(c.types[i].bytes==100*(10-i) && c.byType[i][i]==c.types[i].bytes);
+    }
+    int last=0;
+    for(int room=0;room<=1200;room++) {
+        auto types=ui::visibleTypes(c,room);
+        CHECK(types.named>=last);
+        last=types.named;
+        if(!types.rows) continue;
+        CHECK(36+types.rows*types.stride<=room);
+        uint64_t sum=types.rest;
+        for(int j=0;j<types.named;j++) sum+=c.types[j].bytes;
+        CHECK(sum==c.bytes);
+    }
+    CHECK(last==8 && ui::visibleTypes(c,900).rest==300);
+    ui::Palette theme{RGB(25,25,25),RGB(55,55,55),RGB(250,250,250),RGB(190,190,190),
+                      RGB(220,155,30),RGB(82,177,155),RGB(60,60,60),RGB(110,200,140)};
+    auto colors=ui::typeColors(theme);
+    CHECK(colors[0]==theme.bar);
+    for(size_t i=0;i<colors.size();i++){
+        CHECK(colors[i]!=0);
+        for(size_t j=0;j<i;j++) CHECK(colors[i]!=colors[j]);
+    }
+    auto contrast=theme;
+    contrast.line=contrast.ink;
+    for(auto color:ui::typeColors(contrast)) CHECK(color==theme.ink);
+    auto dc=CreateCompatibleDC(nullptr);
+    CHECK(dc);
+    for(int dpi:{96,120,144,168,192,216,240,288}) {
+        auto px=[&](int n){return MulDiv(n,dpi,96);};
+        for(int width:{240,348}) {
+            int height=width==240?500:800;
+            BITMAPINFO info{};
+            auto& bi=info.bmiHeader;
+            bi.biSize=sizeof(bi);
+            bi.biWidth=px(width);
+            bi.biHeight=-px(height);
+            bi.biPlanes=1;
+            bi.biBitCount=32;
+            void* bits{};
+            auto bmp=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+            CHECK(bmp);
+            auto old=SelectObject(dc,bmp);
+            ui::render(dc,px(width),px(height),dpi,mod,L"Projects",c,theme,nullptr,nullptr);
+            GdiFlush();
+            int left=width==240?12:20;
+            CHECK(GetPixel(dc,px(left+5),px(166))==theme.bar);
+            CHECK(GetPixel(dc,px(width-left-5),px(166))==theme.track);
+            auto types=ui::visibleTypes(c,height-190);
+            auto chart=ui::chartLayout(c,height-190-36-types.rows*24);
+            auto legend=132+19+chart.stride*chart.rows+27;
+            for(int j=0;j<types.rows;j++) {
+                CHECK(GetPixel(dc,px(left+6),px(legend+10+j*24))==colors[j<types.named?j:8]);
+            }
+            if(GetEnvironmentVariableW(L"FOLDERPREVIEW_DPI_DUMP",nullptr,0)) {
+                BITMAPFILEHEADER file{};
+                file.bfType=0x4d42;
+                file.bfOffBits=sizeof(file)+sizeof(bi);
+                file.bfSize=file.bfOffBits+px(width)*px(height)*4;
+                std::ofstream output("dpi-"+std::to_string(dpi)+"-"+std::to_string(width)+".bmp",std::ios::binary);
+                output.write(reinterpret_cast<char*>(&file),sizeof(file));
+                output.write(reinterpret_cast<char*>(&bi),sizeof(bi));
+                output.write(static_cast<char*>(bits),file.bfSize-file.bfOffBits);
+                CHECK(output);
+            }
+            SelectObject(dc,old);
+            DeleteObject(bmp);
+        }
+    }
+    DeleteDC(dc);
     Counts many;
     for(int i=1;i<=100;i++) {
         many.include(Share{uint64_t(i),L"entry"});
