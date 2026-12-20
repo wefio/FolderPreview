@@ -1,4 +1,4 @@
-#include "scan.h"
+#include "card.h"
 #include <shlobj.h>
 #include <wrl/client.h>
 #include <filesystem>
@@ -87,6 +87,28 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(c.done && c.bytes==22072 && c.files==7 && c.dirs==7 && c.direct==1024);
     CHECK(c.largest[0].bytes==9000 && std::wstring(c.largest[0].name)==L"deep");
     CHECK(c.largest[1].bytes==4000 && c.largest[2].bytes==3000);
+    auto shortPane=ui::chartLayout(c,136);
+    auto tallPane=ui::chartLayout(c,300);
+    CHECK(shortPane.named==3 && shortPane.rows==4 && shortPane.rest==6072);
+    CHECK(tallPane.named==6 && tallPane.rows==7 && tallPane.rest==1024);
+    CHECK(ui::chartLayout(c,30).rows==0);
+    c.record(L"junction",IO_REPARSE_TAG_MOUNT_POINT,0);
+    CHECK(ui::chartLayout(c,196).rows==5);
+    Counts many;
+    for(int i=1;i<=100;i++) {
+        many.include(Share{uint64_t(i),L"entry"});
+        many.bytes+=i;
+    }
+    for(int h=0;h<2000;h+=7) {
+        auto layout=ui::chartLayout(many,h);
+        CHECK(layout.rows*layout.stride<=h);
+        if(layout.rows) {
+            uint64_t sum=layout.rest;
+            for(int i=0;i<layout.named;i++) sum+=many.largest[i].bytes;
+            CHECK(sum==many.bytes);
+        }
+    }
+    CHECK(ui::chartLayout(many,1800).named==32);
     init.Reset();view.Reset();factory.Reset();
     for(int j=0;j<200 && ready()!=S_OK;j++) Sleep(10);
     CHECK(ready()==S_OK);

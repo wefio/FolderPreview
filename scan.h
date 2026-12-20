@@ -18,10 +18,10 @@ struct Exclusion {
     wchar_t path[512]{};
 };
 struct Counts {
-    std::array<Share,3> largest{};
+    std::array<Share,32> largest{};
     uint64_t elapsedMs{}, direct{};
     void include(const Share& entry) {
-        if (!entry.bytes) return;
+        if (!entry.bytes || entry.bytes<largest.back().bytes) return;
         for(size_t i=0;i<largest.size();++i) {
             auto& current=largest[i];
             if(entry.bytes<current.bytes ||

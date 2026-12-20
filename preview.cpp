@@ -25,7 +25,7 @@ struct Job {
     std::mutex lock;
     Counts counts;
     std::stop_source cancel;
-    void update(Counts c) {
+    void update(const Counts& c) {
         std::lock_guard guard(lock);
         counts=c;
     }
@@ -44,7 +44,7 @@ static void CALLBACK run(PTP_CALLBACK_INSTANCE instance,void* context) noexcept 
     try {
         auto stop=job.cancel.get_token();
         if (!stop.stop_requested())
-            scan(job.path,stop,[&](Counts c){ job.update(c); });
+            scan(job.path,stop,[&](const Counts& c){ job.update(c); });
     } catch (...) {
         std::lock_guard guard(job.lock);
         job.counts.record(L".",0,ERROR_GEN_FAILURE);
@@ -89,11 +89,11 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
     ui::Palette colors{};
 
     void refresh() noexcept {
-        Counts c;
         {
             std::lock_guard guard(job->lock);
-            c=job->counts;
+            shown=job->counts;
         }
+        const auto& c=shown;
         if(c.done) KillTimer(panel,1);
         wchar_t s[5][64]{},value[80]{},text[600]{},warning[320]{};
         for(int i=0;i<5;++i) LoadStringW(module,i+1,s[i],64);
@@ -101,8 +101,7 @@ class Preview final : public IPreviewHandler, public IInitializeWithItem,
         ui::notes(module,c,warning);
         swprintf_s(text,L"%s\r\n%s\r\n\r\n%s  %llu\r\n%s  %llu\r\n%s",
                    c.done?s[4]:s[0],value,s[1],c.files,s[2],c.dirs,warning);
-        shown=c;
-        wchar_t accessible[6144]{};
+        wchar_t accessible[14336]{};
         _snwprintf_s(accessible,_TRUNCATE,L"%s\n%s",PathFindFileNameW(path.c_str()),text);
         for(const auto& part:c.largest) {
             if(!part.bytes) break;
@@ -272,6 +271,7 @@ public:
         }
         refresh();
         ShowWindow(panel,SW_SHOWNOACTIVATE);
+        RedrawWindow(panel,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE Unload() override {
